@@ -319,6 +319,8 @@ private struct GeneralSettings_Mac: View {
     @ObservedObject private var prefetcher = LibraryPrefetcher.shared
     @AppStorage(StreamQuality.wifiKey) private var wifiQuality: Int = StreamQuality.original
     @AppStorage(StreamQuality.mobileKey) private var mobileQuality: Int = 256
+    @AppStorage(DownloadSettings.qualityKey) private var downloadQuality = StreamQuality.original
+    @AppStorage(DownloadSettings.maxBytesKey) private var downloadMaxBytes = 0
     @AppStorage(MacA11y.scaleKey) private var uiScale = 1.0
     @AppStorage(MacA11y.labelsKey) private var controlLabels = false
 
@@ -381,10 +383,24 @@ private struct GeneralSettings_Mac: View {
             } header: {
                 Text("Streaming")
             } footer: {
-                Text("The hotspot setting is used when the Mac is on a metered network, such as an iPhone's Personal Hotspot or Low Data Mode. Downloads are always full quality.")
+                Text("The hotspot setting is used when the Mac is on a metered network, such as an iPhone's Personal Hotspot or Low Data Mode. Downloads use their own quality setting.")
             }
             .onChange(of: wifiQuality) { NotificationCenter.default.post(name: StreamQuality.didChange, object: nil) }
             .onChange(of: mobileQuality) { NotificationCenter.default.post(name: StreamQuality.didChange, object: nil) }
+            Section {
+                Picker("Quality", selection: $downloadQuality) {
+                    ForEach(DownloadSettings.qualityOptions, id: \.kbps) { Text($0.name).tag($0.kbps) }
+                }
+                Picker("Storage Limit", selection: $downloadMaxBytes) {
+                    ForEach(DownloadSettings.sizeOptions, id: \.bytes) { Text($0.name).tag(Int($0.bytes)) }
+                }
+            } header: {
+                Text("Downloads")
+            } footer: {
+                Text("Quality applies to new downloads. Capped downloads are saved as MP3. When the limit is reached, downloading pauses until you free space or raise the limit.")
+            }
+            .onChange(of: downloadQuality) { NotificationCenter.default.post(name: DownloadSettings.didChange, object: nil) }
+            .onChange(of: downloadMaxBytes) { NotificationCenter.default.post(name: DownloadSettings.didChange, object: nil) }
         }
         .formStyle(.grouped)
         .padding()

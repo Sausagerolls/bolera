@@ -1,5 +1,18 @@
 import Foundation
 import Combine
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// Byte progress of running downloads, split out of `DownloadManager` so the
+/// several-times-a-second updates only redraw progress bars. When they lived on
+/// `DownloadManager`, every update redrew every screen observing downloads
+/// (Home, Library, album/artist pages, the Downloads list of hundreds of
+/// queued tracks), which made the app choppy during a bulk download.
+public final class DownloadProgressState: ObservableObject {
+    public static let shared = DownloadProgressState()
+    @Published public fileprivate(set) var bytes: [String: DownloadManager.Progress] = [:]
+}
 
 /// Manages offline downloads of Jellyfin audio files.
 /// Tracks are stored under Library/Application Support/Downloads/{itemId}.
@@ -17,7 +30,17 @@ public final class DownloadManager: NSObject, ObservableObject {
         }
     }
 
+    /// Every track queued or downloading. Changes only when a track is queued,
+    /// finishes or fails, so it's cheap to observe; byte progress is in
+    /// `DownloadProgressState`. (Values stay zero; kept for API compatibility.)
     @Published public private(set) var inProgress: [String: Progress] = [:]
+
+    /// Tracks downloading right now, in start order (at most `maxConcurrent`;
+    /// while the app is in the background the whole queue is handed to iOS).
+    public var activeDownloadIds: [String] { Array(activeOrder.prefix(maxConcurrent)) }
+    /// Tracks waiting to start.
+    public var queuedCount: Int { max(0, inProgress.count - activeDownloadIds.count) }
+    private var activeOrder: [String] = []
     @Published public private(set) var completed: Set<String> = []
     @Published public private(set) var metadata: [String: BaseItem] = [:]
     /// Track IDs downloaded individually (single-track download), as opposed to
@@ -42,10 +65,76 @@ public final class DownloadManager: NSObject, ObservableObject {
     /// track from it happens to be saved individually.
     @Published public private(set) var downloadedAlbums: Set<String> = []
 
+    // MARK: Queue state — main thread only.
+    //
+    // Tracks are queued and downloaded a few at a time. Starting every task at
+    // once (an artist "Download All" can be hundreds of tracks) left most of
+    // them waiting for one of the ~6 connections URLSession allows per host
+    // until they timed out and were silently dropped, and the per-track
+    // metadata/artwork requests and JSON rewrites flooded the main thread.
+
+    /// How many tracks download at the same time.
+    private let maxConcurrent = 3
+    /// How many times a failed track is retried (sent to the back of the queue).
+    private let maxAttempts = 3
+
+    private struct Job {
+        let item: BaseItem
+        var attempts = 0
+    }
+    /// Server the queue downloads from. Rebuilt from `AuthManager` when the
+    /// app relaunches with downloads still pending.
+    private var client: JellyfinClient?
+    /// True while the iOS app is in the background. Then the whole queue is
+    /// handed to the background session at once, because the app is
+    /// suspended and can't start the next track itself.
+    private var inBackground = false
+    /// Completion handler iOS passes when it wakes the app for finished
+    /// background downloads. Called once the session has delivered them.
+    private var backgroundCompletion: (() -> Void)?
+    /// Tracks waiting for their full metadata and cover art, fetched one at a
+    /// time after each download finishes.
+    private var enrichQueue: [String] = []
+    private var enriching = false
+    /// The queue is waiting because downloads reached the user's storage
+    /// limit. It carries on when space is freed or the limit is raised.
+    @Published public private(set) var pausedForStorage = false
+    /// Waiting to start, in order.
+    private var queue: [Job] = []
+    private var queuedIds = Set<String>()
+    /// Downloading now.
     private var tasks: [String: URLSessionDownloadTask] = [:]
+    private var active: [String: Job] = [:]
+    private var persistScheduled = false
+
+    /// id → file on disk, so finding a download doesn't list the whole
+    /// Downloads folder. That listing ran once per track on every Downloads
+    /// screen redraw (for "Storage Used") and on every row's file lookup; with
+    /// hundreds of downloads mid-batch it froze the main thread until iOS
+    /// killed the app. Read from any thread, so behind a lock.
+    private var fileIndex: [String: URL] = [:]
+    private let fileIndexLock = NSLock()
+    /// Total size of downloaded audio, recomputed in the background after
+    /// downloads change (`refreshBytesOnDisk`).
+    @Published public private(set) var bytesOnDisk: Int64 = 0
+    private var bytesRefreshScheduled = false
+    /// False until the first background size count finishes. The storage
+    /// limit can't be checked before then.
+    private var bytesKnown = false
+    /// Last progress publish per track (delegate queue only), to throttle UI updates.
+    private var lastProgressPublish: [String: Date] = [:]
+    /// A background session, so iOS keeps downloading while Bolera is
+    /// suspended (and finishes tracks already started if the system ends the
+    /// app). A default session stopped as soon as the app left the screen.
+    private static let sessionId = "com.bolera.downloads"
     private lazy var session: URLSession = {
-        let cfg = URLSessionConfiguration.default
+        let cfg = URLSessionConfiguration.background(withIdentifier: Self.sessionId)
+        cfg.isDiscretionary = false
+        #if os(iOS)
+        cfg.sessionSendsLaunchEvents = true
+        #endif
         cfg.allowsCellularAccess = true
+        cfg.httpMaximumConnectionsPerHost = maxConcurrent
         return URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
     }()
 
@@ -69,10 +158,98 @@ public final class DownloadManager: NSObject, ObservableObject {
     private var individualDownloadsURL: URL { baseDir.appendingPathComponent("individual_downloads.json") }
     private var downloadedPlaylistsURL: URL { baseDir.appendingPathComponent("downloaded_playlists.json") }
     private var downloadedAlbumsURL: URL { baseDir.appendingPathComponent("downloaded_albums.json") }
+    /// Tracks queued or downloading, in order, so the queue survives the app
+    /// being closed.
+    private var pendingURL: URL { baseDir.appendingPathComponent("pending_downloads.json") }
 
     public override init() {
         super.init()
         scanExistingDownloads()
+        restorePending()
+        #if canImport(UIKit) && !os(watchOS)
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.enteredBackground() }
+        }
+        nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.inBackground = false }
+        }
+        #endif
+        NotificationCenter.default.addObserver(forName: DownloadSettings.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.pausedForStorage = false
+                self?.pump()
+            }
+        }
+    }
+
+    /// Call from the app delegate's
+    /// `application(_:handleEventsForBackgroundURLSession:completionHandler:)`.
+    public func handleBackgroundEvents(identifier: String, completion: @escaping () -> Void) {
+        guard identifier == Self.sessionId else { completion(); return }
+        onMain {
+            self.inBackground = true
+            self.backgroundCompletion = completion
+            _ = self.session
+        }
+    }
+
+    /// Reload the saved queue: tracks iOS is still downloading are picked up
+    /// again, the rest go back in the queue.
+    private func restorePending() {
+        guard let data = try? Data(contentsOf: pendingURL),
+              let saved = try? JSONDecoder().decode([BaseItem].self, from: data) else { return }
+        let items = saved.filter { !completed.contains($0.Id) }
+        guard !items.isEmpty else { return }
+        for item in items {
+            inProgress[item.Id] = Progress(received: 0, total: 0)
+            if metadata[item.Id] == nil { metadata[item.Id] = item }
+        }
+        session.getAllTasks { running in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self.resume(items, running: running) }
+            }
+        }
+    }
+
+    @MainActor
+    private func resume(_ items: [BaseItem], running: [URLSessionTask]) {
+        let byId = Dictionary(items.map { ($0.Id, $0) }, uniquingKeysWith: { a, _ in a })
+        var attached = Set<String>()
+        for task in running {
+            guard let id = task.taskDescription, let item = byId[id] ?? metadata[id],
+                  task.state == .running || task.state == .suspended,
+                  !completed.contains(id), tasks[id] == nil else { continue }
+            tasks[id] = task as? URLSessionDownloadTask
+            active[id] = Job(item: item)
+            activeOrder.append(id)
+            attached.insert(id)
+            task.resume()
+        }
+        for item in items where !attached.contains(item.Id) && !completed.contains(item.Id)
+            && tasks[item.Id] == nil && !queuedIds.contains(item.Id) && inProgress[item.Id] != nil {
+            queue.append(Job(item: item))
+            queuedIds.insert(item.Id)
+        }
+        DebugLog.write("[Downloads] restored \(attached.count) running, \(queue.count) queued")
+        pump()
+    }
+
+    @MainActor
+    private func currentClient() -> JellyfinClient? {
+        if let client { return client }
+        guard let url = AuthManager.shared.serverURL else { return nil }
+        client = JellyfinClient(baseURL: url, auth: AuthManager.shared)
+        return client
+    }
+
+    /// The app is about to be suspended: give iOS the whole queue so it keeps
+    /// downloading, and save the queue in case the app is closed.
+    @MainActor
+    private func enteredBackground() {
+        inBackground = true
+        pump()
+        writePending()
     }
 
     // MARK: - Public API
@@ -122,34 +299,169 @@ public final class DownloadManager: NSObject, ObservableObject {
         }
     }
 
+    /// Queue `item` for download. Safe to call for hundreds of tracks at once:
+    /// only `maxConcurrent` download at a time and the rest wait in order.
     public func download(_ item: BaseItem, using client: JellyfinClient, individual: Bool = false) {
-        guard !isDownloaded(item.Id), tasks[item.Id] == nil else { return }
-        let url = client.audioStreamURL(for: item.Id)
-        let task = session.downloadTask(with: url)
-        task.taskDescription = item.Id
-        tasks[item.Id] = task
-        Task { @MainActor in
-            self.inProgress[item.Id] = Progress(received: 0, total: 0)
-            self.metadata[item.Id] = item
-            self.persistMetadata()
-            if individual {
-                self.individualDownloads.insert(item.Id)
-                self.persistIndividualDownloads()
-            }
+        onMain { self.enqueue(item, client: client, individual: individual) }
+    }
+
+    private func onMain(_ work: @escaping @MainActor () -> Void) {
+        if Thread.isMainThread { MainActor.assumeIsolated(work) } else { DispatchQueue.main.async { MainActor.assumeIsolated(work) } }
+    }
+
+    @MainActor
+    private func enqueue(_ item: BaseItem, client: JellyfinClient, individual: Bool) {
+        let id = item.Id
+        if individual, !individualDownloads.contains(id) {
+            individualDownloads.insert(id)
+            persistIndividualDownloads()
         }
-        // Enrich stored metadata with the full BaseItem (Genres, Overview,
-        // etc.) — most list-fetching queries don't request these fields, so
-        // the metadata we got from the caller is often incomplete — then
-        // persist the cover art so the track shows artwork offline.
-        Task { @MainActor in
-            let enriched = try? await client.item(item.Id)
-            if let enriched {
-                self.metadata[item.Id] = enriched
-                self.persistMetadata()
+        self.client = client
+        guard !completed.contains(id), tasks[id] == nil, !queuedIds.contains(id) else { return }
+        queue.append(Job(item: item))
+        queuedIds.insert(id)
+        inProgress[id] = Progress(received: 0, total: 0)
+        if metadata[id] == nil { metadata[id] = item }
+        schedulePersist()
+        pump()
+    }
+
+    /// Start queued downloads until `maxConcurrent` are running (all of them
+    /// while in the background; the session still runs only a few at a time).
+    @MainActor
+    private func pump() {
+        guard currentClient() != nil else { return }
+        let limit = inBackground ? Int.max : maxConcurrent
+        let cap = DownloadSettings.maxBytes
+        // Wait for the first size count; `refreshBytesOnDisk` pumps again.
+        if cap > 0, !bytesKnown { return }
+        // Space already used plus what the running downloads will add.
+        var planned = bytesOnDisk + active.values.reduce(Int64(0)) { $0 + estimatedBytes($1.item) }
+        while tasks.count < limit, !queue.isEmpty {
+            if cap > 0 {
+                let next = estimatedBytes(queue[0].item)
+                if planned + next > cap {
+                    if !pausedForStorage {
+                        pausedForStorage = true
+                        DebugLog.write("[Downloads] paused at storage limit (\(bytesOnDisk) of \(cap) bytes)")
+                    }
+                    break
+                }
+                planned += next
             }
-            await self.cacheArtwork(for: enriched ?? item, using: client)
+            let job = queue.removeFirst()
+            queuedIds.remove(job.item.Id)
+            start(job)
         }
+        if queue.isEmpty { pausedForStorage = false }
+    }
+
+    /// Rough size of a track at the download quality, for the storage limit.
+    /// "Original" assumes ~1000 kbps (typical FLAC), so the limit is reached a
+    /// little early on a lossy library rather than overshot on a lossless one.
+    private func estimatedBytes(_ item: BaseItem) -> Int64 {
+        let q = DownloadSettings.quality
+        let kbps = q == StreamQuality.original ? 1000 : q
+        let seconds = max(item.durationSeconds, 60)
+        return Int64(seconds * Double(kbps) * 1000 / 8)
+    }
+
+    @MainActor
+    private func start(_ job: Job) {
+        let id = job.item.Id
+        guard !completed.contains(id) else { inProgress.removeValue(forKey: id); return }
+        guard let client = currentClient() else { return }
+        let task = session.downloadTask(with: client.downloadURL(for: id, maxKbps: DownloadSettings.quality))
+        task.taskDescription = id
+        tasks[id] = task
+        active[id] = job
+        activeOrder.append(id)
         task.resume()
+    }
+
+    /// Enrich stored metadata with the full BaseItem (Genres, Overview, etc.;
+    /// most list queries don't request these) and save the cover art so the
+    /// track shows artwork offline. One track at a time, so a batch finishing
+    /// together doesn't fire hundreds of requests.
+    @MainActor
+    private func enrich(_ id: String) {
+        enrichQueue.append(id)
+        guard !enriching else { return }
+        enriching = true
+        Task { @MainActor in
+            while !self.enrichQueue.isEmpty {
+                let id = self.enrichQueue.removeFirst()
+                guard let client = self.currentClient(), let item = self.metadata[id] else { continue }
+                let enriched = try? await client.item(id)
+                if let enriched {
+                    self.metadata[id] = enriched
+                    self.schedulePersist()
+                }
+                await self.cacheArtwork(for: enriched ?? item, using: client)
+            }
+            self.enriching = false
+        }
+    }
+
+    /// A running download finished (`succeeded`) or failed. Failures retry from
+    /// the back of the queue up to `maxAttempts`; cancellations don't.
+    @MainActor
+    private func finish(_ id: String, succeeded: Bool, cancelled: Bool = false) {
+        tasks.removeValue(forKey: id)
+        let job = active.removeValue(forKey: id)
+        activeOrder.removeAll { $0 == id }
+        DownloadProgressState.shared.bytes.removeValue(forKey: id)
+        if succeeded {
+            completed.insert(id)
+            inProgress.removeValue(forKey: id)
+            schedulePersist()
+            refreshBytesOnDisk()
+            enrich(id)
+        } else if !cancelled, var job, job.attempts + 1 < maxAttempts {
+            job.attempts += 1
+            queue.append(job)
+            queuedIds.insert(id)
+            inProgress[id] = Progress(received: 0, total: 0)
+            DebugLog.write("[Downloads] '\(job.item.Name)' failed — retry \(job.attempts)/\(maxAttempts - 1)")
+        } else {
+            inProgress.removeValue(forKey: id)
+            if !cancelled { DebugLog.write("[Downloads] '\(job?.item.Name ?? id)' failed — giving up") }
+            schedulePersist()
+        }
+        pump()
+    }
+
+    /// Coalesces metadata.json and queue writes: a bulk download changes
+    /// metadata for every track, and rewriting the whole file each time froze
+    /// the UI.
+    @MainActor
+    private func schedulePersist() {
+        guard !persistScheduled else { return }
+        persistScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self else { return }
+            self.persistScheduled = false
+            let snapshot = self.metadata
+            let url = self.metadataURL
+            let pending = self.pendingItems
+            let pendingURL = self.pendingURL
+            DispatchQueue.global(qos: .utility).async {
+                if let data = try? JSONEncoder().encode(snapshot) { try? data.write(to: url, options: .atomic) }
+                if let data = try? JSONEncoder().encode(pending) { try? data.write(to: pendingURL, options: .atomic) }
+            }
+        }
+    }
+
+    /// Running then queued tracks, in order.
+    @MainActor
+    private var pendingItems: [BaseItem] {
+        activeOrder.compactMap { active[$0]?.item } + queue.map(\.item)
+    }
+
+    /// Saves the queue now (the app may be closed before a debounced write).
+    @MainActor
+    private func writePending() {
+        if let data = try? JSONEncoder().encode(pendingItems) { try? data.write(to: pendingURL, options: .atomic) }
     }
 
     /// Download every track of a playlist (bulk — NOT marked individual) and
@@ -225,15 +537,40 @@ public final class DownloadManager: NSObject, ObservableObject {
     }
 
     public func cancel(_ itemId: String) {
-        tasks[itemId]?.cancel()
-        tasks[itemId] = nil
-        Task { @MainActor in self.inProgress.removeValue(forKey: itemId) }
+        onMain {
+            if self.queuedIds.remove(itemId) != nil {
+                self.queue.removeAll { $0.item.Id == itemId }
+                self.inProgress.removeValue(forKey: itemId)
+                self.schedulePersist()
+            }
+            if let task = self.tasks[itemId] {
+                task.cancel()
+                self.finish(itemId, succeeded: false, cancelled: true)
+            }
+        }
+    }
+
+    /// Cancel every queued and running download.
+    public func cancelAll() {
+        onMain {
+            for id in self.queuedIds { self.inProgress.removeValue(forKey: id) }
+            self.queue.removeAll()
+            self.pausedForStorage = false
+            self.queuedIds.removeAll()
+            for (id, task) in self.tasks {
+                task.cancel()
+                self.finish(id, succeeded: false, cancelled: true)
+            }
+            self.writePending()
+        }
     }
 
     public func delete(_ itemId: String) {
         if let url = resolvedFileURL(for: itemId) {
             try? FileManager.default.removeItem(at: url)
         }
+        setIndexedFile(nil, for: itemId)
+        refreshBytesOnDisk()
         Task { @MainActor in
             self.completed.remove(itemId)
             self.metadata.removeValue(forKey: itemId)
@@ -249,6 +586,8 @@ public final class DownloadManager: NSObject, ObservableObject {
                 try? FileManager.default.removeItem(at: url)
             }
         }
+        fileIndexLock.withLock { fileIndex.removeAll() }
+        refreshBytesOnDisk()
         Task { @MainActor in
             self.completed.removeAll()
             self.metadata.removeAll()
@@ -282,16 +621,8 @@ public final class DownloadManager: NSObject, ObservableObject {
         }
     }
 
-    public func totalBytesOnDisk() -> Int64 {
-        var sum: Int64 = 0
-        for id in completed {
-            guard let url = resolvedFileURL(for: id),
-                  let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64
-            else { continue }
-            sum += size
-        }
-        return sum
-    }
+    /// Size of all downloaded audio. Cached — see `bytesOnDisk`.
+    public func totalBytesOnDisk() -> Int64 { bytesOnDisk }
 
     // MARK: - Downloaded content accessors (CarPlay)
     //
@@ -411,18 +742,53 @@ public final class DownloadManager: NSObject, ObservableObject {
     /// legacy `.audio` files to their detected container extension so
     /// AVFoundation can play them.
     private func resolvedFileURL(for itemId: String) -> URL? {
+        if let url = fileIndexLock.withLock({ fileIndex[itemId] }) {
+            if url.pathExtension != "audio" { return url }
+            // Legacy file — sniff and rename so AVFoundation can open it.
+            if let renamed = renameByDetectedContainer(at: url, itemId: itemId) {
+                setIndexedFile(renamed, for: itemId)
+                return renamed
+            }
+            return url
+        }
+        // Not indexed (shouldn't happen): fall back to listing the folder once.
         let prefix = "\(itemId)."
         let existing = (try? FileManager.default.contentsOfDirectory(
             at: baseDir, includingPropertiesForKeys: nil)) ?? []
-        let match = existing.first { $0.lastPathComponent.hasPrefix(prefix) }
-        guard let url = match else { return nil }
-        if url.pathExtension == "audio" {
-            // Legacy file — sniff and rename so AVFoundation can open it.
-            if let renamed = renameByDetectedContainer(at: url, itemId: itemId) {
-                return renamed
+        guard let url = existing.first(where: { $0.lastPathComponent.hasPrefix(prefix) }) else { return nil }
+        setIndexedFile(url, for: itemId)
+        return url.pathExtension == "audio" ? resolvedFileURL(for: itemId) : url
+    }
+
+    private func setIndexedFile(_ url: URL?, for itemId: String) {
+        fileIndexLock.withLock { fileIndex[itemId] = url }
+    }
+
+    /// Recompute `bytesOnDisk` off the main thread, at most every few seconds.
+    private func refreshBytesOnDisk() {
+        guard Thread.isMainThread else { DispatchQueue.main.async { self.refreshBytesOnDisk() }; return }
+        guard !bytesRefreshScheduled else { return }
+        bytesRefreshScheduled = true
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self else { return }
+            let urls = self.fileIndexLock.withLock { Array(self.fileIndex.values) }
+            let total = urls.reduce(Int64(0)) { sum, url in
+                sum + ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { $0 }.map(Int64.init) ?? 0)
+            }
+            DispatchQueue.main.async {
+                self.bytesRefreshScheduled = false
+                let freed = total < self.bytesOnDisk
+                let first = !self.bytesKnown
+                self.bytesKnown = true
+                if self.bytesOnDisk != total { self.bytesOnDisk = total }
+                if first { MainActor.assumeIsolated { self.pump() } }
+                // Space was freed: a queue paused at the storage limit may fit now.
+                if freed, self.pausedForStorage {
+                    self.pausedForStorage = false
+                    MainActor.assumeIsolated { self.pump() }
+                }
             }
         }
-        return url
     }
 
     /// Read magic bytes from the file at `url` and rename to the proper
@@ -487,11 +853,13 @@ public final class DownloadManager: NSObject, ObservableObject {
         // Any file under baseDir whose name is `{id}.{anyext}` counts as
         // downloaded — covers both legacy `.audio` and renamed files.
         let audioExts: Set<String> = ["audio", "mp3", "m4a", "mp4", "flac", "ogg", "wav", "aiff", "aac", "opus"]
-        let ids = existing.compactMap { url -> String? in
-            guard audioExts.contains(url.pathExtension.lowercased()) else { return nil }
-            return url.deletingPathExtension().lastPathComponent
+        var index: [String: URL] = [:]
+        for url in existing where audioExts.contains(url.pathExtension.lowercased()) {
+            index[url.deletingPathExtension().lastPathComponent] = url
         }
-        completed = Set(ids)
+        fileIndexLock.withLock { fileIndex = index }
+        completed = Set(index.keys)
+        refreshBytesOnDisk()
         if let data = try? Data(contentsOf: metadataURL),
            let saved = try? JSONDecoder().decode([String: BaseItem].self, from: data) {
             metadata = saved.filter { completed.contains($0.key) }
@@ -542,11 +910,20 @@ public final class DownloadManager: NSObject, ObservableObject {
 extension DownloadManager: URLSessionDownloadDelegate {
     public func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         guard let id = downloadTask.taskDescription else { return }
+        lastProgressPublish.removeValue(forKey: id)
+        // An error page (401, 404, 500…) also arrives here as a "finished"
+        // download. Don't save it as a track — treat it as a failure.
+        let http = downloadTask.response as? HTTPURLResponse
+        if let code = http?.statusCode, !(200..<300).contains(code) {
+            DebugLog.write("[Downloads] \(id) HTTP \(code)")
+            DispatchQueue.main.async { self.finish(id, succeeded: false) }
+            return
+        }
         // Pick extension from Content-Type when possible, else sniff bytes
         // after the move. Falls back to `.audio` so something is on disk
         // even when both detection paths miss.
         var ext = "audio"
-        if let mime = (downloadTask.response as? HTTPURLResponse)?
+        if let mime = http?
             .value(forHTTPHeaderField: "Content-Type")?
             .components(separatedBy: ";").first?
             .trimmingCharacters(in: .whitespaces).lowercased() {
@@ -574,29 +951,50 @@ extension DownloadManager: URLSessionDownloadDelegate {
                 }
             }
         } catch {
-            print("Move failed: \(error)")
+            DebugLog.write("[Downloads] \(id) move failed: \(error.localizedDescription)")
+            DispatchQueue.main.async { self.finish(id, succeeded: false) }
+            return
         }
-        Task { @MainActor in
-            self.completed.insert(id)
-            self.inProgress.removeValue(forKey: id)
-            self.tasks.removeValue(forKey: id)
-            self.persistMetadata()
+        setIndexedFile(dest, for: id)
+        let size = Int64((try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { $0 } ?? 0)
+        DispatchQueue.main.async {
+            // Count the file now; the debounced total catches up later.
+            self.bytesOnDisk += size
+            self.finish(id, succeeded: true)
         }
     }
 
     public func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let id = downloadTask.taskDescription else { return }
-        Task { @MainActor in
-            self.inProgress[id] = Progress(received: totalBytesWritten, total: totalBytesExpectedToWrite)
+        // Publish at most ~3×/s per track: every progress change redraws every
+        // view observing downloads.
+        let now = Date()
+        if let last = lastProgressPublish[id], now.timeIntervalSince(last) < 0.3 { return }
+        lastProgressPublish[id] = now
+        DispatchQueue.main.async {
+            guard self.tasks[id] != nil else { return }
+            DownloadProgressState.shared.bytes[id] = Progress(received: totalBytesWritten, total: totalBytesExpectedToWrite)
+        }
+    }
+
+    public func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { self.writePending() }
+            self.backgroundCompletion?()
+            self.backgroundCompletion = nil
         }
     }
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let id = task.taskDescription, error != nil else { return }
-        Task { @MainActor in
-            self.inProgress.removeValue(forKey: id)
-            self.tasks.removeValue(forKey: id)
+        guard let id = task.taskDescription, let error else { return }
+        lastProgressPublish.removeValue(forKey: id)
+        let cancelled = (error as? URLError)?.code == .cancelled
+        if !cancelled { DebugLog.write("[Downloads] \(id) error: \(error.localizedDescription)") }
+        DispatchQueue.main.async {
+            // cancel() already finished it; only act if it's still running.
+            guard self.tasks[id] != nil else { return }
+            self.finish(id, succeeded: false, cancelled: cancelled)
         }
     }
 }

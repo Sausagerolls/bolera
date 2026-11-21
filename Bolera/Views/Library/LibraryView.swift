@@ -3,6 +3,8 @@ import BoleraCore
 
 struct LibraryView: View {
     @EnvironmentObject var connectivity: ConnectivityStore
+    @EnvironmentObject var auth: AuthManager
+    @ObservedObject private var scope = LibraryScopeStore.shared
 
     /// A list of categories that each drill into their own full screen — keeps
     /// the Library uncluttered as sections grow (vs a cramped segmented bar).
@@ -45,6 +47,13 @@ struct LibraryView: View {
 
     var body: some View {
         List {
+            if connectivity.isOnline, scope.hasChoice {
+                Section {
+                    LibraryScopePicker()
+                } footer: {
+                    Text("Artists, Albums, Favorites and genre and tag results show only the chosen library.")
+                }
+            }
             if connectivity.isOnline {
                 Section {
                     ForEach([Category.favorites, .artists, .albums, .genres, .tags, .playlists], id: \.self) { categoryRow($0) }
@@ -62,6 +71,10 @@ struct LibraryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(BoleraBackground())
         .navigationTitle("Library")
+        .task {
+            guard let url = auth.serverURL else { return }
+            await scope.loadLibraries(client: JellyfinClient(baseURL: url, auth: auth))
+        }
         // Everything in this stack is value-based + every destination is declared
         // at the ROOT (here) — no view-based links, no mid-stack destinations.
         .navigationDestination(for: Category.self) { cat in
@@ -373,9 +386,11 @@ struct FavoritesView: View {
         async let ar = client.favorites(type: "MusicArtist", limit: 500)
         let tr = (try? await t) ?? [], alb = (try? await al) ?? [], art = (try? await ar) ?? []
         let vis = LibraryVisibilityStore.shared, ign = IgnoredTracksStore.shared
-        tracks = ign.filter(vis.filter(tr))
-        albums = vis.filter(alb)
-        artists = vis.filter(art)
+        let scope = LibraryScopeStore.shared
+        await scope.prepare(client: client)
+        tracks = scope.filter(ign.filter(vis.filter(tr)))
+        albums = scope.filter(vis.filter(alb))
+        artists = scope.filter(vis.filter(art))
     }
 }
 
@@ -389,7 +404,8 @@ struct ArtistsView: View {
     // Three flexible columns (fixed, not adaptive) so cell widths are
     // deterministic — same stable-layout reasoning as AlbumsView.
     let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
-    private let cacheKey = "artists"
+    @ObservedObject private var scope = LibraryScopeStore.shared
+    private var cacheKey: String { scope.activeId.map { "artists-\($0)" } ?? "artists" }
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -440,20 +456,29 @@ struct ArtistsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 .allowsHitTesting(false)
         }
-        .task {
-            if items.isEmpty, let cached = LibraryCache.shared.read(cacheKey, as: [BaseItem].self) {
-                items = cached
+        .task(id: scope.activeId) {
+            if let cached = LibraryCache.shared.read(cacheKey, as: [BaseItem].self) {
+                items = LibraryVisibilityStore.shared.filter(cached)
+            } else {
+                items = []
             }
             await load()
         }
         .refreshable { await load() }
+        .toolbar {
+            if scope.hasChoice {
+                ToolbarItem(placement: .topBarTrailing) { LibraryScopeMenu() }
+            }
+        }
     }
 
     private func load() async {
         guard let url = auth.serverURL else { return }
         if items.isEmpty { loading = true }
         let client = JellyfinClient(baseURL: url, auth: auth)
-        if let fresh = try? await client.artists(limit: 500) {
+        let scopeId = scope.activeId
+        if let fresh = try? await client.artists(limit: 500, parentId: scopeId) {
+            guard scopeId == scope.activeId else { return }
             // Dedupe by Id — Jellyfin sometimes returns the same item
             // twice when version-grouped, which causes ForEach identity
             // collisions and breaks scroll boundaries in LazyVGrid.
@@ -480,7 +505,8 @@ struct AlbumsView: View {
     // produced a scroll-boundary lock-up where scrolling past a certain
     // point made it impossible to scroll back above it.
     let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
-    private let cacheKey = "albums"
+    @ObservedObject private var scope = LibraryScopeStore.shared
+    private var cacheKey: String { scope.activeId.map { "albums-\($0)" } ?? "albums" }
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -532,20 +558,29 @@ struct AlbumsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 .allowsHitTesting(false)
         }
-        .task {
-            if items.isEmpty, let cached = LibraryCache.shared.read(cacheKey, as: [BaseItem].self) {
-                items = cached
+        .task(id: scope.activeId) {
+            if let cached = LibraryCache.shared.read(cacheKey, as: [BaseItem].self) {
+                items = LibraryVisibilityStore.shared.filter(cached)
+            } else {
+                items = []
             }
             await load()
         }
         .refreshable { await load() }
+        .toolbar {
+            if scope.hasChoice {
+                ToolbarItem(placement: .topBarTrailing) { LibraryScopeMenu() }
+            }
+        }
     }
 
     private func load() async {
         guard let url = auth.serverURL else { return }
         if items.isEmpty { loading = true }
         let client = JellyfinClient(baseURL: url, auth: auth)
-        if let fresh = try? await client.albums(limit: 500) {
+        let scopeId = scope.activeId
+        if let fresh = try? await client.albums(limit: 500, parentId: scopeId) {
+            guard scopeId == scope.activeId else { return }
             // Dedupe by Id — Jellyfin sometimes returns the same item
             // twice when version-grouped, which causes ForEach identity
             // collisions and breaks scroll boundaries in LazyVGrid.
@@ -830,9 +865,11 @@ struct FilterDetailView: View {
             }
         }
         let vis = LibraryVisibilityStore.shared
-        artists = vis.filter(fetchedArtists)
+        let scope = LibraryScopeStore.shared
+        await scope.prepare(client: client)
+        artists = scope.filter(vis.filter(fetchedArtists))
             .sorted { $0.Name.localizedCaseInsensitiveCompare($1.Name) == .orderedAscending }
-        albums = vis.filter(fetchedAlbums)
+        albums = scope.filter(vis.filter(fetchedAlbums))
     }
 
     private func startRadio() {
@@ -1173,5 +1210,44 @@ struct DownloadedPlaylistDetailView: View {
         .background(BoleraBackground().ignoresSafeArea())
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Picker row on the Library tab for choosing which music library to browse.
+struct LibraryScopePicker: View {
+    @ObservedObject private var scope = LibraryScopeStore.shared
+
+    var body: some View {
+        Picker(selection: Binding(get: { scope.activeId ?? "" },
+                                  set: { scope.select($0.isEmpty ? nil : $0) })) {
+            Text("All Libraries").tag("")
+            ForEach(scope.libraries) { Text($0.Name).tag($0.Id) }
+        } label: {
+            Label {
+                Text("Library")
+            } icon: {
+                Image(systemName: "books.vertical.fill").foregroundStyle(Color.boleraAccent).frame(width: 28)
+            }
+        }
+        .pickerStyle(.menu)
+    }
+}
+
+/// Toolbar menu on Artists and Albums for switching library in place.
+struct LibraryScopeMenu: View {
+    @ObservedObject private var scope = LibraryScopeStore.shared
+
+    var body: some View {
+        Menu {
+            Picker("Library", selection: Binding(get: { scope.activeId ?? "" },
+                                                 set: { scope.select($0.isEmpty ? nil : $0) })) {
+                Text("All Libraries").tag("")
+                ForEach(scope.libraries) { Text($0.Name).tag($0.Id) }
+            }
+        } label: {
+            Label(scope.activeName ?? "All Libraries",
+                  systemImage: scope.activeId == nil ? "books.vertical" : "books.vertical.fill")
+        }
+        .accessibilityLabel("Library: \(scope.activeName ?? "All Libraries")")
     }
 }

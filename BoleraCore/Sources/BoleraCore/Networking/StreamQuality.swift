@@ -123,3 +123,26 @@ public final class NetworkCost: @unchecked Sendable {
         return false
     }
 }
+
+/// Download quality and storage limit, both set by the user.
+public enum DownloadSettings {
+    /// kbps; `StreamQuality.original` (0) downloads the source file untouched.
+    public static let qualityKey = "bolera.downloads.quality"
+    /// Bytes; 0 means no limit.
+    public static let maxBytesKey = "bolera.downloads.maxBytes"
+    /// Posted when either setting changes, so a paused queue can carry on.
+    public static let didChange = Notification.Name("bolera.downloadSettingsDidChange")
+
+    public static var quality: Int { UserDefaults.standard.integer(forKey: qualityKey) }
+    public static var maxBytes: Int64 { Int64(UserDefaults.standard.integer(forKey: maxBytesKey)) }
+
+    /// Picker options, highest first.
+    public static var qualityOptions: [(kbps: Int, name: String)] { StreamQuality.options }
+
+    private static let gb: Int64 = 1_000_000_000
+    public static let sizeOptions: [(bytes: Int64, name: String)] = [
+        (0, "No Limit"),
+        (1 * gb, "1 GB"), (2 * gb, "2 GB"), (5 * gb, "5 GB"), (10 * gb, "10 GB"),
+        (20 * gb, "20 GB"), (50 * gb, "50 GB"), (100 * gb, "100 GB"), (200 * gb, "200 GB"),
+    ]
+}

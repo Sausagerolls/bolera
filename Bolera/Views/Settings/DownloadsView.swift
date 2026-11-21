@@ -4,9 +4,24 @@ import BoleraCore
 struct DownloadsView: View {
     @ObservedObject private var dm = DownloadManager.shared
     @EnvironmentObject var auth: AuthManager
+    @AppStorage(DownloadSettings.qualityKey) private var quality = StreamQuality.original
+    @AppStorage(DownloadSettings.maxBytesKey) private var maxBytes = 0
 
     var body: some View {
         List {
+            Section {
+                Picker("Download Quality", selection: $quality) {
+                    ForEach(DownloadSettings.qualityOptions, id: \.kbps) { Text($0.name).tag($0.kbps) }
+                }
+                Picker("Storage Limit", selection: $maxBytes) {
+                    ForEach(DownloadSettings.sizeOptions, id: \.bytes) { Text($0.name).tag(Int($0.bytes)) }
+                }
+            } footer: {
+                Text("Quality applies to new downloads; tracks already downloaded keep their quality. Original saves the file as stored on your server. Capped downloads are saved as MP3. When the storage limit is reached, downloading pauses until you free space or raise the limit.")
+            }
+            .onChange(of: quality) { _, _ in NotificationCenter.default.post(name: DownloadSettings.didChange, object: nil) }
+            .onChange(of: maxBytes) { _, _ in NotificationCenter.default.post(name: DownloadSettings.didChange, object: nil) }
+
             Section {
                 HStack {
                     Text("Downloaded Tracks")
@@ -17,7 +32,9 @@ struct DownloadsView: View {
                 HStack {
                     Text("Storage Used")
                     Spacer()
-                    Text(formattedSize(dm.totalBytesOnDisk()))
+                    Text(maxBytes > 0
+                         ? "\(formattedSize(dm.bytesOnDisk)) of \(formattedSize(Int64(maxBytes)))"
+                         : formattedSize(dm.bytesOnDisk))
                         .foregroundStyle(.secondary)
                 }
                 Button(role: .destructive) {
@@ -29,20 +46,25 @@ struct DownloadsView: View {
             }
 
             if !dm.inProgress.isEmpty {
-                Section("In Progress") {
-                    ForEach(Array(dm.inProgress.keys), id: \.self) { id in
-                        VStack(alignment: .leading) {
-                            Text(dm.metadata[id]?.Name ?? id).lineLimit(1)
-                            if let p = dm.inProgress[id] {
-                                ProgressView(value: p.fraction)
-                                Text("\(formattedSize(p.received)) / \(formattedSize(p.total))")
-                                    .font(.caption2).foregroundStyle(.secondary)
-                            }
-                        }
-                        .swipeActions {
-                            Button(role: .destructive) { dm.cancel(id) } label: { Label("Cancel", systemImage: "xmark") }
-                        }
+                // Only the few running downloads get rows; a bulk download can
+                // queue hundreds, and a row each made this screen crawl.
+                Section("Downloading") {
+                    if dm.pausedForStorage {
+                        Label("Paused: storage limit reached. Delete downloads or raise the limit to carry on.", systemImage: "externaldrive.badge.exclamationmark")
+                            .font(.callout)
+                            .foregroundStyle(.orange)
                     }
+                    ForEach(dm.activeDownloadIds, id: \.self) { id in
+                        ActiveDownloadRow(id: id, name: dm.metadata[id]?.Name ?? id)
+                            .swipeActions {
+                                Button(role: .destructive) { dm.cancel(id) } label: { Label("Cancel", systemImage: "xmark") }
+                            }
+                    }
+                    if dm.queuedCount > 0 {
+                        Text("\(dm.queuedCount) more waiting")
+                            .foregroundStyle(.secondary)
+                    }
+                    Button("Cancel All Downloads", role: .destructive) { dm.cancelAll() }
                 }
             }
 
@@ -88,5 +110,27 @@ struct DownloadsView: View {
         fmt.allowedUnits = [.useMB, .useGB]
         fmt.countStyle = .file
         return fmt.string(fromByteCount: bytes)
+    }
+}
+
+/// One running download's progress. Observes only `DownloadProgressState`, so
+/// byte updates redraw this row and nothing else.
+private struct ActiveDownloadRow: View {
+    let id: String
+    let name: String
+    @ObservedObject private var progress = DownloadProgressState.shared
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            Text(name).lineLimit(1)
+            let p = progress.bytes[id]
+            ProgressView(value: p?.fraction ?? 0)
+            Text(p.map { "\(sizeText($0.received)) / \(sizeText($0.total))" } ?? "Starting…")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+
+    private func sizeText(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 }

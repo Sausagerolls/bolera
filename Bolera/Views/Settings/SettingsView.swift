@@ -188,7 +188,7 @@ private struct StreamingSettingsView: View {
             } header: {
                 Text("Streaming Quality")
             } footer: {
-                Text("Mobile Data is used on cellular, Personal Hotspot and Low Data Mode, including through a VPN such as Tailscale. Original streams the file as stored on your server; lower rates save data and keep playing in weak signal. Applies from the next track. Downloads are always full quality.")
+                Text("Mobile Data is used on cellular, Personal Hotspot and Low Data Mode, including through a VPN such as Tailscale. Original streams the file as stored on your server; lower rates save data and keep playing in weak signal. Applies from the next track. Downloads have their own quality setting under Downloads.")
                     .font(.caption)
             }
 

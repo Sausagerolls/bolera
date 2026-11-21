@@ -465,6 +465,12 @@ public struct JellyfinClient {
         return res.Items.filter { ($0.SongCount ?? $0.ChildCount ?? 0) > 0 }
     }
 
+    /// Artist name for matching: no case, no accents, trimmed.
+    static func foldedName(_ name: String) -> String {
+        name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .trimmingCharacters(in: .whitespaces)
+    }
+
     public func albumsForArtist(_ artistId: String, name: String? = nil) async throws -> [BaseItem] {
         // Cast a wide net server-side, then filter strictly client-side so
         // only albums actually credited to THIS artist survive.
@@ -472,16 +478,24 @@ public struct JellyfinClient {
         async let loose  = albumsQuery(params: [("ArtistIds", artistId)])
         async let byNameTask: [BaseItem] = {
             guard let n = name, !n.isEmpty else { return [] }
-            return (try? await albumsQuery(params: [("AlbumArtists", n)])) ?? []
+            // `Artists` (names). `AlbumArtists` isn't a filter Jellyfin knows:
+            // it was ignored, so this returned the first 500 albums of the
+            // whole library on every artist page.
+            return (try? await albumsQuery(params: [("Artists", n)])) ?? []
         }()
         let s = (try? await strict) ?? []
         let l = (try? await loose) ?? []
         let n = await byNameTask
         let combined = s + l + n
 
-        let targetName = name?.lowercased()
+        // Names compare ignoring case and accents. Jellyfin can hold two
+        // artists for one person when files spell them differently ("Michael
+        // Buble" in one library, "Michael Bublé" in another). The server
+        // returns the albums for either, but they're linked to the other
+        // artist's id, so an exact id/name check dropped every one of them.
+        let targetName = name.map(Self.foldedName)
         var seen: Set<String> = []
-        return combined.filter { album in
+        let kept = combined.filter { album in
             guard album.type == "MusicAlbum", seen.insert(album.Id).inserted else { return false }
             // Strict ID match.
             if let aids = album.AlbumArtists, aids.contains(where: { $0.Id == artistId }) {
@@ -489,11 +503,12 @@ public struct JellyfinClient {
             }
             // Name-based fallback for albums missing AlbumArtists ID links.
             guard let target = targetName else { return false }
-            if (album.AlbumArtist ?? "").lowercased() == target { return true }
-            if let aaNames = album.AlbumArtists?.map({ $0.Name.lowercased() }),
+            if Self.foldedName(album.AlbumArtist ?? "") == target { return true }
+            if let aaNames = album.AlbumArtists?.map({ Self.foldedName($0.Name) }),
                aaNames.contains(target) { return true }
             return false
         }
+        return kept
     }
 
     /// IDs of MusicAlbums carrying `tag` as either a Tag or a Genre. Used to
@@ -680,7 +695,7 @@ public struct JellyfinClient {
         let n2 = await byNameTask
         let combined = s + n2
 
-        let targetName = name?.lowercased()
+        let targetName = name.map(Self.foldedName)
         var seen: Set<String> = []
         let filtered = combined.filter { track in
             guard track.type == "Audio", seen.insert(track.Id).inserted else { return false }
@@ -689,10 +704,10 @@ public struct JellyfinClient {
             if let aaids = track.AlbumArtists, aaids.contains(where: { $0.Id == artistId }) { return true }
             // Name match.
             guard let target = targetName else { return false }
-            if (track.AlbumArtist ?? "").lowercased() == target { return true }
-            if let names = track.Artists?.map({ $0.lowercased() }), names.contains(target) { return true }
-            if let aaNames = track.AlbumArtists?.map({ $0.Name.lowercased() }), aaNames.contains(target) { return true }
-            if let aiNames = track.ArtistItems?.map({ $0.Name.lowercased() }), aiNames.contains(target) { return true }
+            if Self.foldedName(track.AlbumArtist ?? "") == target { return true }
+            if let names = track.Artists?.map(Self.foldedName), names.contains(target) { return true }
+            if let aaNames = track.AlbumArtists?.map({ Self.foldedName($0.Name) }), aaNames.contains(target) { return true }
+            if let aiNames = track.ArtistItems?.map({ Self.foldedName($0.Name) }), aiNames.contains(target) { return true }
             return false
         }
         return Array(filtered.prefix(limit))
@@ -1059,8 +1074,8 @@ public struct JellyfinClient {
     /// AVPlayer's MTAudioProcessingTap (the visualizer + EQ) to enumerate audio
     /// tracks — Jellyfin's `/universal` transcoded stream returns 0 tracks to
     /// AVAsset and silently disables the tap.
-    /// Direct, full-quality stream (no transcode). Used for DOWNLOADS (always
-    /// lossless) and for playback on Wi-Fi/LAN.
+    /// Direct, full-quality stream (no transcode). Used for playback at
+    /// "Original" and for downloads at "Original" (see `downloadURL`).
     public func audioStreamURL(for itemId: String) -> URL {
         guard var comps = URLComponents(url: baseURL.appendingPathComponent("Audio/\(itemId)/stream"), resolvingAgainstBaseURL: false) else {
             return baseURL
@@ -1070,6 +1085,30 @@ public struct JellyfinClient {
             URLQueryItem(name: "api_key", value: auth.accessToken ?? "")
         ]
         return comps.url ?? baseURL
+    }
+
+    /// File URL for a DOWNLOAD at `maxKbps` (`StreamQuality.original` = the
+    /// source file, `audioStreamURL`). Under a cap this is a progressive MP3
+    /// transcode: a download is one complete file, so HLS doesn't apply, and
+    /// MP3 is the format every Jellyfin server can stream progressively. A
+    /// lossy source already inside the cap is sent untouched.
+    public func downloadURL(for itemId: String, maxKbps: Int) -> URL {
+        guard maxKbps != StreamQuality.original,
+              var comps = URLComponents(url: baseURL.appendingPathComponent("Audio/\(itemId)/universal"), resolvingAgainstBaseURL: false)
+        else { return audioStreamURL(for: itemId) }
+        comps.queryItems = [
+            URLQueryItem(name: "UserId", value: auth.userId ?? ""),
+            URLQueryItem(name: "DeviceId", value: AuthManager.deviceId),
+            URLQueryItem(name: "MaxStreamingBitrate", value: String(maxKbps * 1000)),
+            URLQueryItem(name: "AudioBitRate", value: String(maxKbps * 1000)),
+            URLQueryItem(name: "Container", value: "mp3,aac,m4a|aac,m4b|aac"),
+            URLQueryItem(name: "TranscodingContainer", value: "mp3"),
+            URLQueryItem(name: "TranscodingProtocol", value: "http"),
+            URLQueryItem(name: "AudioCodec", value: "mp3"),
+            URLQueryItem(name: "EnableRedirection", value: "true"),
+            URLQueryItem(name: "api_key", value: auth.accessToken ?? "")
+        ]
+        return comps.url ?? audioStreamURL(for: itemId)
     }
 
     /// A playback stream plus where its timeline begins within the track.
@@ -1090,7 +1129,7 @@ public struct JellyfinClient {
     ///   A source inside the cap still direct-plays; one that must be re-encoded
     ///   now gets HLS. `maxBitrateOverride` lets stall-recovery step the bitrate
     ///   down further on a marginal link until it finds one that holds.
-    ///   Downloads always use `audioStreamURL` (full quality).
+    ///   Downloads use `downloadURL` and their own quality setting.
     ///
     ///   ⚠️ The re-encode path used to be progressive HTTP specifically to keep
     ///   the `MTAudioProcessingTap` EQ/visualizer working — audio mixes don't

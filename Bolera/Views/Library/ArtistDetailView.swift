@@ -278,15 +278,28 @@ struct ArtistDetailView: View {
     // just the brief song-list fetch).
     private var enqueuedDoneCount: Int { enqueuedIds.filter { downloads.completed.contains($0) }.count }
     private var enqueuedActiveCount: Int { enqueuedIds.filter { downloads.inProgress.keys.contains($0) }.count }
-    private var downloadAllActive: Bool { enqueuedActiveCount > 0 }
+    /// This artist's tracks still queued or downloading, from the download
+    /// queue itself, so the button stays right after the app is reopened
+    /// (`enqueuedIds` only lives as long as this screen).
+    private var artistPendingCount: Int {
+        downloads.inProgress.keys.lazy.filter { downloads.metadata[$0]?.primaryArtistName == artist.Name }.count
+    }
+    private var downloadAllActive: Bool { enqueuedActiveCount > 0 || artistPendingCount > 0 }
     private var downloadAllBusy: Bool { isDownloadingAll || downloadAllActive }
+    /// Every album on this page was downloaded as a whole and nothing is left.
     private var downloadAllFinished: Bool {
-        !enqueuedIds.isEmpty && enqueuedActiveCount == 0 && enqueuedDoneCount == enqueuedIds.count
+        if !enqueuedIds.isEmpty {
+            return enqueuedActiveCount == 0 && enqueuedDoneCount == enqueuedIds.count
+        }
+        return !albums.isEmpty && !downloadAllActive && albums.allSatisfy { downloads.downloadedAlbums.contains($0.Id) }
     }
 
     private var downloadAllLabel: String {
         if isDownloadingAll { return "Queuing…" }
-        if downloadAllActive { return "Downloading \(enqueuedDoneCount)/\(enqueuedIds.count)" }
+        if downloadAllActive {
+            if enqueuedIds.isEmpty { return "Downloading · \(artistPendingCount) left" }
+            return "Downloading \(enqueuedDoneCount)/\(enqueuedIds.count)"
+        }
         if downloadAllFinished { return "Downloaded" }
         return "Download All"
     }

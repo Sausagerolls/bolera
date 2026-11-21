@@ -1,8 +1,18 @@
 import SwiftUI
 import BoleraCore
 
+/// Lets iOS hand finished background downloads to the app.
+final class BoleraAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        DownloadManager.shared.handleBackgroundEvents(identifier: identifier, completion: completionHandler)
+    }
+}
+
 @main
 struct BoleraApp: App {
+    @UIApplicationDelegateAdaptor(BoleraAppDelegate.self) private var appDelegate
     @StateObject private var auth = AuthManager.shared
     @StateObject private var player = AudioPlayer.shared
     @StateObject private var library = LibraryStore()

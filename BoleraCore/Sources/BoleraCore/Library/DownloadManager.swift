@@ -371,7 +371,12 @@ public final class DownloadManager: NSObject, ObservableObject {
         let id = job.item.Id
         guard !completed.contains(id) else { inProgress.removeValue(forKey: id); return }
         guard let client = currentClient() else { return }
-        let task = session.downloadTask(with: client.downloadURL(for: id, maxKbps: DownloadSettings.quality))
+        // Send the auth header too, not only `api_key`: a capped download
+        // goes through `universal`, which the server answered with HTTP 401
+        // when the query key alone was sent (1.4.6 build 70).
+        var request = URLRequest(url: client.downloadURL(for: id, maxKbps: DownloadSettings.quality))
+        request.setValue(AuthManager.shared.authHeader(), forHTTPHeaderField: "Authorization")
+        let task = session.downloadTask(with: request)
         task.taskDescription = id
         tasks[id] = task
         active[id] = job

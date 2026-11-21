@@ -1105,7 +1105,9 @@ public struct JellyfinClient {
             URLQueryItem(name: "TranscodingContainer", value: "mp3"),
             URLQueryItem(name: "TranscodingProtocol", value: "http"),
             URLQueryItem(name: "AudioCodec", value: "mp3"),
-            URLQueryItem(name: "EnableRedirection", value: "true"),
+            // No redirect: the server streams the file itself, so auth is
+            // checked once, on this request.
+            URLQueryItem(name: "EnableRedirection", value: "false"),
             URLQueryItem(name: "api_key", value: auth.accessToken ?? "")
         ]
         return comps.url ?? audioStreamURL(for: itemId)

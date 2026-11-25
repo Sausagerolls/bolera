@@ -52,9 +52,10 @@
 	<array>
 		<string>_jellyfin._tcp</string>
 		<string>_http._tcp</string>
+		<string>_bolera-share._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Bolera needs local network access to reach your Jellyfin server.</string>
+	<string>Bolera uses the local network to reach your Jellyfin server and to share your downloaded music with Bolera on your Mac.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

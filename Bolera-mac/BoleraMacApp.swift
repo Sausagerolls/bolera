@@ -29,6 +29,8 @@ struct BoleraMacApp: App {
         AudioPlayer.shared.restorePlaybackState()
         // Replay any favourites queued while offline (also retries on reconnect).
         FavoritesSync.shared.flushNow()
+        // iPhone sharing (Pro): serve downloads while the app is open.
+        ShareServer.shared.startAutomatically()
     }
 
     var body: some Scene {

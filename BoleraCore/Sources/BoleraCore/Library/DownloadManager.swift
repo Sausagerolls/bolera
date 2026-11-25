@@ -270,6 +270,45 @@ public final class DownloadManager: NSObject, ObservableObject {
         return FileManager.default.fileExists(atPath: u.path) ? u : nil
     }
 
+    // MARK: - Library sharing (Pro)
+
+    /// Everything downloaded, for serving to another device on the network.
+    @MainActor
+    public func sharedLibrarySnapshot() -> (tracks: [BaseItem], albums: [String], playlists: [DownloadedPlaylist]) {
+        let tracks = completed.compactMap { metadata[$0] }
+        return (tracks, Array(downloadedAlbums), Array(downloadedPlaylists.values))
+    }
+
+    /// Adds a track received from another device as a download. `file` is
+    /// moved into the Downloads folder. Returns false if it couldn't be saved.
+    @MainActor
+    @discardableResult
+    public func importDownload(_ item: BaseItem, file: URL, ext: String) -> Bool {
+        let id = item.Id
+        let safeExt = ext.isEmpty ? (Self.detectAudioExtension(at: file) ?? "audio") : ext
+        let dest = baseDir.appendingPathComponent("\(id).\(safeExt)")
+        if let old = resolvedFileURL(for: id), old != dest { try? FileManager.default.removeItem(at: old) }
+        try? FileManager.default.removeItem(at: dest)
+        do { try FileManager.default.moveItem(at: file, to: dest) } catch {
+            DebugLog.write("[Share] import \(id) failed: \(error.localizedDescription)")
+            return false
+        }
+        setIndexedFile(dest, for: id)
+        completed.insert(id)
+        metadata[id] = item
+        individualDownloads.insert(id)
+        schedulePersist()
+        persistIndividualDownloads()
+        refreshBytesOnDisk()
+        return true
+    }
+
+    /// Saves cover art received from another device (keyed like `cacheArtwork`).
+    public func importArtwork(_ data: Data, artworkId: String) {
+        guard !artworkId.isEmpty, !artworkId.contains("/"), !data.isEmpty else { return }
+        try? data.write(to: artworkDir.appendingPathComponent("\(artworkId).jpg"), options: .atomic)
+    }
+
     /// Fetch and persist `item`'s primary artwork next to the audio so it
     /// renders offline. Keyed by `artworkItemId` (the album id for most tracks),
     /// so every track of an album shares one file and the fetch dedups.

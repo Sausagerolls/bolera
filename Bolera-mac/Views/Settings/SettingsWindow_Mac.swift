@@ -551,6 +551,9 @@ private struct ProSettings_Mac: View {
 
     @State private var libraries: [BaseItem] = []
     @State private var showPaywall = false
+    @AppStorage(LibraryShare.enabledKey) private var shareEnabled = true
+    @ObservedObject private var share = ShareServer.shared
+    @State private var confirmReset = false
 
     var body: some View {
         Form {
@@ -568,6 +571,41 @@ private struct ProSettings_Mac: View {
                         Task { await pro.restore() }
                     }
                 }
+            }
+
+            Section {
+                Toggle("Share Downloads with iPhone", isOn: $shareEnabled)
+                    .disabled(!pro.isPro)
+                if pro.isPro && shareEnabled {
+                    LabeledContent("Status") {
+                        if let err = share.lastError {
+                            Text(err).foregroundStyle(.red)
+                        } else if !share.isRunning {
+                            Text("Starting…").foregroundStyle(.secondary)
+                        } else if share.recentClients > 0 {
+                            Text("iPhone connected").foregroundStyle(.green)
+                        } else {
+                            Text("Waiting for iPhone").foregroundStyle(.secondary)
+                        }
+                    }
+                    if share.receivedCount > 0 {
+                        LabeledContent("Received this session", value: "\(share.receivedCount) tracks")
+                    }
+                    Button("Disconnect All Devices…") { confirmReset = true }
+                }
+            } header: {
+                Text("iPhone Sharing")
+            } footer: {
+                Text("While Bolera is open on this Mac, Bolera on your iPhone can play this Mac's downloaded music over your local network, with no Jellyfin server needed, and copy its own downloads here. Only devices signed in to your Apple ID can connect.")
+            }
+            .confirmationDialog("Disconnect all devices?", isPresented: $confirmReset) {
+                Button("Disconnect", role: .destructive) {
+                    LibraryShare.resetKey()
+                    ShareServer.shared.update(enabled: false)
+                    ShareServer.shared.update(enabled: true)
+                }
+            } message: {
+                Text("Creates a new sharing key. Your iPhone reconnects once iCloud delivers it, which can take a few minutes.")
             }
 
             #if DEBUG

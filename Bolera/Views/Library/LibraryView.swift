@@ -896,6 +896,10 @@ struct DownloadedView: View {
 
     var body: some View {
         List {
+            // Music downloaded on a Mac sharing its library (Pro).
+            MacLibraryRow()
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(.white.opacity(0.06))
             if dm.completed.isEmpty {
                 ContentUnavailableView("No Downloads",
                                        systemImage: "arrow.down.circle",

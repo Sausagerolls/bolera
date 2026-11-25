@@ -38,6 +38,7 @@
 		B0000025000000000000A025 /* BoleraCore in Frameworks */ = {isa = PBXBuildFile; productRef = H0000001000000000000H001 /* BoleraCore */; };
 		B0000030000000000000A030 /* PaywallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000030000000000000A030 /* PaywallView.swift */; };
 		B0000031000000000000A031 /* ProGated.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000031000000000000A031 /* ProGated.swift */; };
+		F00000990000000000005B01 /* MacShareViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000990000000000005A01 /* MacShareViews.swift */; };
 		B0000032000000000000A032 /* LibraryTogglesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000032000000000000A032 /* LibraryTogglesView.swift */; };
 		B0000033000000000000A033 /* IgnoredTracksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000033000000000000A033 /* IgnoredTracksView.swift */; };
 		B0000034000000000000A034 /* IgnoreActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000034000000000000A034 /* IgnoreActions.swift */; };
@@ -151,6 +152,7 @@
 		A0000026000000000000A026 /* BoleraCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BoleraCore; path = ../BoleraCore; sourceTree = "<group>"; };
 		A0000030000000000000A030 /* PaywallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaywallView.swift; sourceTree = "<group>"; };
 		A0000031000000000000A031 /* ProGated.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProGated.swift; sourceTree = "<group>"; };
+		F00000990000000000005A01 /* MacShareViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacShareViews.swift; sourceTree = "<group>"; };
 		A0000032000000000000A032 /* LibraryTogglesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryTogglesView.swift; sourceTree = "<group>"; };
 		A0000033000000000000A033 /* IgnoredTracksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IgnoredTracksView.swift; sourceTree = "<group>"; };
 		A0000034000000000000A034 /* IgnoreActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IgnoreActions.swift; sourceTree = "<group>"; };
@@ -418,6 +420,7 @@
 			children = (
 				A0000030000000000000A030 /* PaywallView.swift */,
 				A0000031000000000000A031 /* ProGated.swift */,
+				F00000990000000000005A01 /* MacShareViews.swift */,
 				A0000034000000000000A034 /* IgnoreActions.swift */,
 			);
 			path = Pro;
@@ -692,6 +695,7 @@
 				B000001E000000000000A01E /* LastFmSettingsView.swift in Sources */,
 				B0000030000000000000A030 /* PaywallView.swift in Sources */,
 				B0000031000000000000A031 /* ProGated.swift in Sources */,
+				F00000990000000000005B01 /* MacShareViews.swift in Sources */,
 				B0000032000000000000A032 /* LibraryTogglesView.swift in Sources */,
 				B0000033000000000000A033 /* IgnoredTracksView.swift in Sources */,
 				B0000034000000000000A034 /* IgnoreActions.swift in Sources */,

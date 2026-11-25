@@ -707,7 +707,7 @@ public final class AudioPlayer: NSObject, ObservableObject {
                     duration: item.durationSeconds,
                     startAt: start,
                     autoplay: autoplay,
-                    localURL: DownloadManager.shared.localFileURL(for: item.Id),
+                    localURL: offlineURL(for: item.Id),
                     bitrateCap: nil,
                     reason: trigger)
 
@@ -756,6 +756,19 @@ public final class AudioPlayer: NSObject, ObservableObject {
     /// the original file; a `/universal` stream is the original too unless the
     /// server answered with an HLS transcode, which only the player's access
     /// log reveals — so check it once the stream has had time to open.
+    /// A file that plays without the Jellyfin server: this device's
+    /// download, else (iPhone, Pro) the same track shared by a Mac on the
+    /// local network.
+    private func offlineURL(for id: String) -> URL? {
+        if let local = DownloadManager.shared.localFileURL(for: id) { return local }
+        #if os(iOS)
+        guard Thread.isMainThread else { return nil }
+        return MainActor.assumeIsolated { ShareClient.shared.remoteURL(for: id) }
+        #else
+        return nil
+        #endif
+    }
+
     private func trackAudioFormat(for item: BaseItem) {
         let id = item.Id
         let local = DownloadManager.shared.localFileURL(for: id) != nil
@@ -920,7 +933,7 @@ public final class AudioPlayer: NSObject, ObservableObject {
             let item = queue[idx]
             if preloadedAssets[item.Id] != nil { continue }
             let url: URL
-            if let local = DownloadManager.shared.localFileURL(for: item.Id) {
+            if let local = offlineURL(for: item.Id) {
                 url = local
             } else if let client = client {
                 url = client.playbackStreamURL(for: item.Id)

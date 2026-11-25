@@ -27,6 +27,7 @@ struct BoleraApp: App {
     @StateObject private var nowPlaying = PlayerNowPlayingState()
     @StateObject private var connectivity = ConnectivityStore.shared
     @StateObject private var prefetcher = LibraryPrefetcher.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         LegacyMigration.runIfNeeded()
@@ -62,7 +63,16 @@ struct BoleraApp: App {
                 .environmentObject(prefetcher)
                 .preferredColorScheme(.dark)
                 .tint(Color("AccentColor"))
+                // Mac library sharing (Pro): look for a Mac while the app is active.
+                .onReceive(pro.$isPro) { _ in updateShareClient() }
+                .onChange(of: scenePhase) { _, _ in updateShareClient() }
         }
+    }
+
+    private func updateShareClient() {
+        if !pro.isPro { ShareClient.shared.stop(forget: true) }
+        else if scenePhase == .active { ShareClient.shared.start() }
+        else if scenePhase == .background { ShareClient.shared.stop() }
     }
 }
 

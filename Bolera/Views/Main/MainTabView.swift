@@ -43,14 +43,25 @@ struct MainTabView: View {
             // AudioPlayer's 10×/sec time updates don't re-evaluate the
             // entire TabView body on every tick (caused scroll jitter).
             MiniPlayerOverlay(showNowPlaying: $showNowPlaying)
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if !connectivity.isOnline {
-                OfflineBanner()
-                    .transition(.move(edge: .top).combined(with: .opacity))
+
+            // Small pill above the tab bar (and mini player) instead of a
+            // full-width strip over the navigation bar's buttons. Hidden in
+            // Offline Mode, which the user turned on themselves.
+            if connectivity.downloadsOnly {
+                OfflinePill(text: "Not Signed In · Tap to Sign In", icon: "person.crop.circle.badge.exclamationmark") {
+                    AudioPlayer.shared.stop()
+                    connectivity.setDownloadsOnly(false)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if connectivity.showsOfflineNotice {
+                OfflinePill(text: "Offline · Tap to Reconnect", icon: "wifi.slash") {
+                    ConnectivityStore.shared.forceReconnect()
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeInOut(duration: 0.25), value: connectivity.isOnline)
+        .animation(.easeInOut(duration: 0.25), value: connectivity.showsOfflineNotice)
+        .animation(.easeInOut(duration: 0.25), value: connectivity.downloadsOnly)
         .onAppear {
             AudioPlayer.shared.authManager = auth
         }
@@ -102,6 +113,8 @@ private struct MiniPlayerOverlay: View {
 private struct MiniPlayerScrollInset: ViewModifier {
     @EnvironmentObject var visibility: PlayerVisibilityState
 
+    @ObservedObject private var connectivity = ConnectivityStore.shared
+
     func body(content: Content) -> some View {
         // Apply the inset unconditionally and vary only the VALUE. An
         // `if/else` here produces two structurally distinct view trees, so
@@ -109,32 +122,41 @@ private struct MiniPlayerScrollInset: ViewModifier {
         // wrapped NavigationStack from scratch and the nav path pops to root
         // — kicking the user out of any pushed detail view. A branchless
         // modifier keeps the stack's identity stable.
-        let inset: CGFloat = visibility.isVisible ? 80 : 0
+        let inset: CGFloat = (visibility.isVisible ? 80 : 0)
+            + (connectivity.showsOfflineNotice || connectivity.downloadsOnly ? 44 : 0)
         content
             .contentMargins(.bottom, inset, for: .scrollContent)
             .contentMargins(.bottom, inset, for: .scrollIndicators)
     }
 }
 
-/// App-wide offline notice, hosted as a top safe-area inset in MainTabView.
-private struct OfflineBanner: View {
-    @EnvironmentObject var connectivity: ConnectivityStore
+/// App-wide offline notice: a compact pill floating above the tab bar and
+/// mini player, so it never covers navigation or toolbar buttons.
+private struct OfflinePill: View {
+    @EnvironmentObject var visibility: PlayerVisibilityState
+    @Environment(\.horizontalSizeClass) private var hSize
+    let text: String
+    let icon: String
+    let action: () -> Void
+
     var body: some View {
-        Button { connectivity.forceReconnect() } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "wifi.slash")
-                Text("Offline — tap to reconnect")
-                    .lineLimit(1)
-                Spacer()
-                Image(systemName: "arrow.clockwise")
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                Text(text).lineLimit(1)
             }
-            .font(.footnote.weight(.medium))
+            .font(.footnote.weight(.semibold))
             .foregroundStyle(.white)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(Color.orange.opacity(0.85))
-            .contentShape(Rectangle())
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color.orange.opacity(0.9), in: Capsule())
+            .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(text.replacingOccurrences(of: " · ", with: ". "))
+        // Clear of the tab bar, plus the mini player when it's showing.
+        .padding(.bottom, (hSize == .compact ? 60 : 8) + (visibility.isVisible ? 76 : 0) + 8)
+        .ignoresSafeArea(.keyboard, edges: .bottom)
     }
 }

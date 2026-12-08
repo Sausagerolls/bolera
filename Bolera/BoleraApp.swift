@@ -41,6 +41,11 @@ struct BoleraApp: App {
         AudioPlayer.shared.restorePlaybackState()
         // Replay any favourites queued while offline (also retries on reconnect).
         FavoritesSync.shared.flushNow()
+        // Download progress on the Lock Screen and in the Dynamic Island.
+        DownloadActivityController.shared.start()
+        // Download new releases by artists the user keeps up to date.
+        ArtistWatchStore.registerBackgroundCheck()
+        ArtistWatchStore.shared.start()
     }
 
     var body: some Scene {
@@ -78,18 +83,37 @@ struct BoleraApp: App {
 
 struct RootView: View {
     @EnvironmentObject var auth: AuthManager
+    @ObservedObject private var connectivity = ConnectivityStore.shared
     @EnvironmentObject var lastFm: LastFmService
     @AppStorage("bolera.onboarding.lastfmSeen") private var lastFmOnboardingSeen = false
     @AppStorage("bolera.onboarding.prefetchDone") private var prefetchDone = false
 
     var body: some View {
+        #if DEBUG
+        if ProEntitlementStore.previewMode != nil {
+            NavigationStack { PaywallView() }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+
+    private var content: some View {
         ZStack {
             // Global Bolera-purple gradient backdrop. Matches the app icon
             // and softens the previously stark pure-black background.
             BoleraBackground()
             Group {
                 if !auth.isAuthenticated {
-                    ServerConnectionView()
+                    // Signed out but browsing downloads: the normal app in
+                    // its offline state, with a pill to go and sign in.
+                    if connectivity.downloadsOnly {
+                        MainTabView()
+                    } else {
+                        ServerConnectionView()
+                    }
                 } else if !lastFmOnboardingSeen && !lastFm.isAuthenticated {
                     LastFmOnboardingView { lastFmOnboardingSeen = true }
                 } else if !prefetchDone {
@@ -100,6 +124,7 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut, value: auth.isAuthenticated)
+        .animation(.easeInOut, value: connectivity.downloadsOnly)
         .animation(.easeInOut, value: lastFmOnboardingSeen)
         .animation(.easeInOut, value: prefetchDone)
     }

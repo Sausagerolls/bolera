@@ -19,6 +19,18 @@ struct PaywallView: View {
                 VStack(spacing: 24) {
                     header
                     featureList
+                    #if DEBUG
+                    if pro.discountProductMissing {
+                        Text("Debug: Cinera Pro owner, but the App Store didn't return \(ProProductIDs.cineraOwner). Create it in App Store Connect (status Ready to Submit), then wait a few minutes.")
+                            .font(.caption).foregroundStyle(.orange).multilineTextAlignment(.center)
+                            .padding(.horizontal)
+                    }
+                    #endif
+                    if pro.hasCineraDiscount {
+                        CineraDiscountNote(fullPrice: pro.fullDisplayPrice)
+                            .tint(Color.boleraAccent)
+                            .padding(.horizontal)
+                    }
                     purchaseButton
                     restoreButton
                     if let err = pro.lastError {
@@ -96,7 +108,7 @@ struct PaywallView: View {
 
     @ViewBuilder
     private var purchaseButton: some View {
-        let product = pro.products.first(where: { $0.id == ProProductIDs.lifetime })
+        let price = pro.displayPrice
         Button {
             Task { await pro.purchaseLifetime() }
         } label: {
@@ -106,8 +118,8 @@ struct PaywallView: View {
                     .frame(height: 56)
                 if pro.purchaseInFlight {
                     ProgressView().tint(Color.onBoleraAccent)
-                } else if let p = product {
-                    Text("Unlock — \(p.displayPrice)")
+                } else if let price {
+                    Text("Unlock — \(price)")
                         .font(.headline)
                         .foregroundStyle(Color.onBoleraAccent)
                 } else {
@@ -116,7 +128,7 @@ struct PaywallView: View {
                 }
             }
         }
-        .disabled(pro.purchaseInFlight || product == nil)
+        .disabled(pro.purchaseInFlight || price == nil)
         .padding(.horizontal)
     }
 

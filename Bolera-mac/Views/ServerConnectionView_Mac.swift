@@ -85,6 +85,9 @@ struct ServerConnectionView_Mac: View {
                         .keyboardShortcut(.cancelAction)
                 }
 
+                PlayDownloadsButton()
+                    .padding(.top, 8)
+
                 Spacer()
             }
             .padding(40)

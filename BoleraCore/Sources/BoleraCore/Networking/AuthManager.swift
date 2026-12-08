@@ -100,6 +100,7 @@ public final class AuthManager: ObservableObject {
             Keychain.set(response.User.Name, for: "userName")
             self.sessionExpired = false
             self.isAuthenticated = true
+            ConnectivityStore.shared.setDownloadsOnly(false)
         }
     }
 
@@ -127,6 +128,8 @@ public final class AuthManager: ObservableObject {
         Keychain.delete("userId")
         Keychain.delete("userName")
         wipeServerScopedCaches()
+        // Auto-downloaded artists belong to this server.
+        Task { @MainActor in ArtistWatchStore.shared.clear() }
         // A full sign-out clears linked accounts too. Clear the Last.fm
         // session's PERSISTED state synchronously right here — so it can't
         // survive a logout (or leak into a different account) even if the

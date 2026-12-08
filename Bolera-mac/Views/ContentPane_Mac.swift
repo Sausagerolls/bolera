@@ -303,8 +303,8 @@ struct MacTrackRow_Mac: View {
     }
 
     private func loadArt() async {
-        guard image == nil, let url = auth.serverURL else { return }
-        let client = JellyfinClient(baseURL: url, auth: auth)
+        guard image == nil else { return }
+        let client = auth.serverURL.map { JellyfinClient(baseURL: $0, auth: auth) }
         let img = await ImageCache.shared.loadArtwork(
             itemId: track.AlbumId ?? track.artworkItemId,
             tag: track.AlbumPrimaryImageTag ?? track.artworkTag,
@@ -786,9 +786,8 @@ struct AlbumTile_Mac: View {
     }
 
     private func loadImage() async {
-        guard image == nil,
-              let url = auth.serverURL else { return }
-        let client = JellyfinClient(baseURL: url, auth: auth)
+        guard image == nil else { return }
+        let client = auth.serverURL.map { JellyfinClient(baseURL: $0, auth: auth) }
         // Prefer a downloaded item's local cover art so it shows offline.
         let img = await ImageCache.shared.loadArtwork(itemId: item.artworkItemId,
                                                       tag: item.artworkTag,

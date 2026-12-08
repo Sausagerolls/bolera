@@ -33,10 +33,18 @@ struct SettingsView: View {
                 navRow("Bolera Pro", "star.circle", subtitle: pro.isPro ? "Unlocked" : nil) { ProSettingsView() }
                 navRow("About", "info.circle") { AboutSettingsView() }
             }
+            Section {
+                CineraPromoRow()
+            } header: {
+                Text("More from Giant Mushroom")
+            }
             #if DEBUG
             Section {
                 Toggle(isOn: $pro.debugSimulatePro) {
                     Label("Simulate Pro", systemImage: "ladybug")
+                }
+                Toggle(isOn: $pro.debugSimulateCineraOwner) {
+                    Label("Simulate Cinera Pro Owner", systemImage: "ladybug")
                 }
             } header: {
                 Text("Developer")
@@ -81,7 +89,15 @@ private struct SignInSettingsView: View {
                 if let url = auth.serverURL {
                     LabeledContent("Server", value: url.host ?? url.absoluteString)
                 }
-                Button("Sign Out", role: .destructive) { auth.logout() }
+                if auth.isAuthenticated {
+                    Button("Sign Out", role: .destructive) { auth.logout() }
+                } else {
+                    // Browsing downloads while signed out.
+                    Button("Sign In") {
+                        AudioPlayer.shared.stop()
+                        ConnectivityStore.shared.setDownloadsOnly(false)
+                    }
+                }
             }
         }
         .scrollContentBackground(.hidden)
@@ -247,9 +263,20 @@ private struct LibrarySettingsView: View {
     @ObservedObject private var live = LiveFilterStore.shared
     @State private var cacheSizeText: String = "—"
     @State private var clearingCache = false
+    @ObservedObject private var connectivity = ConnectivityStore.shared
 
     var body: some View {
         List {
+            Section {
+                Toggle(isOn: Binding(get: { connectivity.offlineMode },
+                                     set: { connectivity.setOfflineMode($0) })) {
+                    Label("Offline Mode", systemImage: "wifi.slash")
+                }
+                .tint(Color.boleraAccent)
+            } footer: {
+                Text("Stay offline and show only downloaded music. Bolera won't contact your server until you turn this off.")
+            }
+
             Section("Offline") {
                 NavigationLink {
                     DownloadsView()

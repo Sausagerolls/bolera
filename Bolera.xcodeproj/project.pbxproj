@@ -14,6 +14,7 @@
 		89B585CDFFDCC7E4262A21E6 /* RecentlyPlayedWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CDD17D74FE3C50EBD3A2C5E /* RecentlyPlayedWidget.swift */; };
 		9CDC791C49FC681B801EF6B3 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D3E8BD79305DFF594A8D5E41 /* Cocoa.framework */; };
 		9E622E6A6161A22A2D4515F0 /* MixesWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36FFB66BC38B99EE8423E415 /* MixesWidget.swift */; };
+		F00000990000000000005D01 /* DownloadLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000990000000000005C01 /* DownloadLiveActivity.swift */; };
 		B0000001000000000000A001 /* BoleraApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000001000000000000A001 /* BoleraApp.swift */; };
 		B0000008000000000000A008 /* Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000A008 /* Extensions.swift */; };
 		B0000009000000000000A009 /* ServerConnectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000009000000000000A009 /* ServerConnectionView.swift */; };
@@ -61,6 +62,7 @@
 		B0000058000000000000A058 /* CarPlayCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000058000000000000A058 /* CarPlayCoordinator.swift */; };
 		B90546022B1B9A6F8587510A /* WidgetSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1812D460FDA985D14FC61C83 /* WidgetSupport.swift */; };
 		BC3745EFB535123E2F00ECAD /* MixesWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36FFB66BC38B99EE8423E415 /* MixesWidget.swift */; };
+		F00000990000000000005E01 /* DownloadLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000990000000000005C01 /* DownloadLiveActivity.swift */; };
 		C2605D39C44B79FF85DF9760 /* BoleraCore in Frameworks */ = {isa = PBXBuildFile; productRef = AFA9F856AAE3059B01BDBC14 /* BoleraCore */; };
 		C9CAD961E7F86E0FA7B962E6 /* BoleraCore in Frameworks */ = {isa = PBXBuildFile; productRef = F0EC47C61CDBD0C5070BB6CD /* BoleraCore */; };
 		CA426C69214B6C17B8359FC9 /* NowPlayingWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EDC68964DF317F35CAF81B1 /* NowPlayingWidget.swift */; };
@@ -121,6 +123,7 @@
 		1EC44C2188E668B6A960410B /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		225B488CF4BB4F56C417D8EA /* NowPlayingWidgetViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NowPlayingWidgetViews.swift; sourceTree = "<group>"; };
 		36FFB66BC38B99EE8423E415 /* MixesWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MixesWidget.swift; sourceTree = "<group>"; };
+		F00000990000000000005C01 /* DownloadLiveActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DownloadLiveActivity.swift; sourceTree = "<group>"; };
 		61836F8CBCF57F20256C3247 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		703B3613AF633D7D7595A844 /* BoleraWidgetsMac.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = BoleraWidgetsMac.entitlements; sourceTree = "<group>"; };
 		92AD6BF5FE205A74F3320C6D /* BoleraWidgetsMac.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BoleraWidgetsMac.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -237,6 +240,7 @@
 				CF86668962E0CF6EA5C9153F /* BoleraWidgets.entitlements */,
 				703B3613AF633D7D7595A844 /* BoleraWidgetsMac.entitlements */,
 				36FFB66BC38B99EE8423E415 /* MixesWidget.swift */,
+				F00000990000000000005C01 /* DownloadLiveActivity.swift */,
 				0CDD17D74FE3C50EBD3A2C5E /* RecentlyPlayedWidget.swift */,
 				1812D460FDA985D14FC61C83 /* WidgetSupport.swift */,
 			);
@@ -650,6 +654,7 @@
 				CA426C69214B6C17B8359FC9 /* NowPlayingWidget.swift in Sources */,
 				84B229843A67C0F966D206C9 /* NowPlayingWidgetViews.swift in Sources */,
 				9E622E6A6161A22A2D4515F0 /* MixesWidget.swift in Sources */,
+				F00000990000000000005D01 /* DownloadLiveActivity.swift in Sources */,
 				89B585CDFFDCC7E4262A21E6 /* RecentlyPlayedWidget.swift in Sources */,
 				F01ABEA592D27EAB33666C7F /* WidgetSupport.swift in Sources */,
 			);
@@ -663,6 +668,7 @@
 				58E9F87B1943035B3E1FB43F /* NowPlayingWidget.swift in Sources */,
 				FFF8645C97F411F04BD0B900 /* NowPlayingWidgetViews.swift in Sources */,
 				BC3745EFB535123E2F00ECAD /* MixesWidget.swift in Sources */,
+				F00000990000000000005E01 /* DownloadLiveActivity.swift in Sources */,
 				F3F8292556A44D6A67DDB077 /* RecentlyPlayedWidget.swift in Sources */,
 				B90546022B1B9A6F8587510A /* WidgetSupport.swift in Sources */,
 			);
@@ -746,7 +752,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = BoleraWidgets/BoleraWidgetsMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 71;
+				CURRENT_PROJECT_VERSION = 72;
 				DEVELOPMENT_TEAM = J4UJD4Z33J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = BoleraWidgets/Info.plist;
@@ -757,7 +763,7 @@
 					"@executable_path/../../../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.4.6;
+				MARKETING_VERSION = 1.4.7;
 				PRODUCT_BUNDLE_IDENTIFIER = com.giantmushroom.bolera.BoleraWidgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -773,7 +779,7 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = BoleraWidgets/BoleraWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 71;
+				CURRENT_PROJECT_VERSION = 72;
 				DEVELOPMENT_TEAM = J4UJD4Z33J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = BoleraWidgets/Info.plist;
@@ -784,7 +790,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.4.6;
+				MARKETING_VERSION = 1.4.7;
 				PRODUCT_BUNDLE_IDENTIFIER = com.giantmushroom.bolera.BoleraWidgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -934,7 +940,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.4.6;
+				MARKETING_VERSION = 1.4.7;
 				PRODUCT_BUNDLE_IDENTIFIER = com.giantmushroom.bolera;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -964,7 +970,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.4.6;
+				MARKETING_VERSION = 1.4.7;
 				PRODUCT_BUNDLE_IDENTIFIER = com.giantmushroom.bolera;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -993,7 +999,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.4.6;
+				MARKETING_VERSION = 1.4.7;
 				PRODUCT_BUNDLE_IDENTIFIER = com.giantmushroom.bolera;
 				PRODUCT_NAME = Bolera;
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -1022,7 +1028,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.4.6;
+				MARKETING_VERSION = 1.4.7;
 				PRODUCT_BUNDLE_IDENTIFIER = com.giantmushroom.bolera;
 				PRODUCT_NAME = Bolera;
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -1038,7 +1044,7 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = BoleraWidgets/BoleraWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 71;
+				CURRENT_PROJECT_VERSION = 72;
 				DEVELOPMENT_TEAM = J4UJD4Z33J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = BoleraWidgets/Info.plist;
@@ -1049,7 +1055,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.4.6;
+				MARKETING_VERSION = 1.4.7;
 				PRODUCT_BUNDLE_IDENTIFIER = com.giantmushroom.bolera.BoleraWidgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1066,7 +1072,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = BoleraWidgets/BoleraWidgetsMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 71;
+				CURRENT_PROJECT_VERSION = 72;
 				DEVELOPMENT_TEAM = J4UJD4Z33J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = BoleraWidgets/Info.plist;
@@ -1077,7 +1083,7 @@
 					"@executable_path/../../../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.4.6;
+				MARKETING_VERSION = 1.4.7;
 				PRODUCT_BUNDLE_IDENTIFIER = com.giantmushroom.bolera.BoleraWidgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;

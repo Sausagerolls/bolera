@@ -16,6 +16,7 @@ struct ArtistDetail_Mac: View {
     @State private var similar: [BaseItem] = []
     @State private var artwork: PlatformImage?
     @ObservedObject private var favSync = FavoritesSync.shared
+    @ObservedObject private var watch = ArtistWatchStore.shared
     @State private var bio: String?
     @State private var bioExpanded: Bool = false
 
@@ -141,10 +142,28 @@ struct ArtistDetail_Mac: View {
                              help: isFavorite ? "Remove from Favorites" : "Add to Favorites") {
                 toggleFavorite()
             }
-            iconActionButton("arrow.down.circle",
-                             help: "Download All Albums") {
-                Task { await downloadAllAlbums() }
+            Menu {
+                if watch.isWatching(current.Id) {
+                    Text("New releases by \(current.Name) download automatically.")
+                    Button("Check for New Releases") { Task { await watch.checkNow() } }
+                    Button("Stop Downloading New Releases") { watch.unwatch(current.Id) }
+                } else {
+                    Button("Download Everything") { Task { await downloadAllAlbums(keepUpToDate: false) } }
+                    Button("Download Everything & New Releases") { Task { await downloadAllAlbums(keepUpToDate: true) } }
+                }
+            } label: {
+                Image(systemName: watch.isWatching(current.Id) ? "arrow.down.circle.dotted" : "arrow.down.circle")
+                    .font(.title3)
+                    .frame(width: 38, height: 38)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .foregroundStyle(watch.isWatching(current.Id) ? MacA11y.accent : .primary)
             }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(watch.isWatching(current.Id) ? "New releases download automatically" : "Download")
+            .disabled(albums.isEmpty)
             iconActionButton(isPinned ? "pin.slash" : "pin",
                              active: isPinned,
                              help: isPinned ? "Unpin from Sidebar" : "Pin to Sidebar") {
@@ -154,16 +173,17 @@ struct ArtistDetail_Mac: View {
         }
     }
 
-    private func downloadAllAlbums() async {
+    private func downloadAllAlbums(keepUpToDate: Bool) async {
         guard let url = auth.serverURL else { return }
         let client = JellyfinClient(baseURL: url, auth: auth)
+        var seen = Set<String>()
         for album in albums {
             if let songs = try? await client.songs(parentId: album.Id) {
-                for song in songs where !downloads.isDownloaded(song.Id) {
-                    downloads.download(song, using: client)
-                }
+                seen.formUnion(songs.map(\.Id))
+                downloads.downloadAlbum(album, tracks: songs, using: client)
             }
         }
+        if keepUpToDate { watch.watch(current, knownTracks: seen) }
     }
 
     @ViewBuilder

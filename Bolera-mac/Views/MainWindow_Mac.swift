@@ -134,7 +134,10 @@ struct MainWindow_Mac: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if !connectivity.isOnline && !nav.showImmersive {
+            if connectivity.downloadsOnly && !nav.showImmersive {
+                SignedOutBanner_Mac()
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            } else if connectivity.showsOfflineNotice && !nav.showImmersive {
                 OfflineBanner_Mac()
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
@@ -161,6 +164,29 @@ struct MainWindow_Mac: View {
             }
             return event
         }
+    }
+}
+
+/// Shown while signed out and browsing downloads; returns to sign-in.
+struct SignedOutBanner_Mac: View {
+    var body: some View {
+        Button {
+            AudioPlayer.shared.stop()
+            ConnectivityStore.shared.setDownloadsOnly(false)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "person.crop.circle.badge.exclamationmark")
+                Text("Not signed in · showing downloaded music").lineLimit(1)
+                Spacer()
+                Text("Sign In").fontWeight(.semibold)
+            }
+            .font(.callout.weight(.medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .background(Color.orange.opacity(0.85))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -727,8 +753,8 @@ struct MicroPlayer_Mac: View {
 
     private func loadArt() async {
         art = nil
-        guard let cur = player.current, let url = auth.serverURL else { return }
-        let client = JellyfinClient(baseURL: url, auth: auth)
+        guard let cur = player.current else { return }
+        let client = auth.serverURL.map { JellyfinClient(baseURL: $0, auth: auth) }
         let img = await ImageCache.shared.loadArtwork(
             itemId: cur.artworkItemId, tag: cur.artworkTag,
             client: client, maxWidth: 640,

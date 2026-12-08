@@ -317,6 +317,7 @@ private struct AppearanceSettings_Mac: View {
 private struct GeneralSettings_Mac: View {
     @EnvironmentObject var auth: AuthManager
     @ObservedObject private var prefetcher = LibraryPrefetcher.shared
+    @ObservedObject private var connectivity = ConnectivityStore.shared
     @AppStorage(StreamQuality.wifiKey) private var wifiQuality: Int = StreamQuality.original
     @AppStorage(StreamQuality.mobileKey) private var mobileQuality: Int = 256
     @AppStorage(DownloadSettings.qualityKey) private var downloadQuality = StreamQuality.original
@@ -347,6 +348,15 @@ private struct GeneralSettings_Mac: View {
                     LabeledContent("Server", value: url.host ?? url.absoluteString)
                 }
                 Button("Sign Out", role: .destructive) { auth.logout() }
+            }
+            Section {
+                Toggle("Offline Mode", isOn: Binding(get: { connectivity.offlineMode },
+                                                     set: { connectivity.setOfflineMode($0) }))
+            } header: {
+                Text("Offline")
+            } footer: {
+                Text("Stay offline and show only downloaded music. Bolera won't contact your server until you turn this off.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("Library") {
                 if prefetcher.isRunning {
@@ -401,6 +411,7 @@ private struct GeneralSettings_Mac: View {
             }
             .onChange(of: downloadQuality) { NotificationCenter.default.post(name: DownloadSettings.didChange, object: nil) }
             .onChange(of: downloadMaxBytes) { NotificationCenter.default.post(name: DownloadSettings.didChange, object: nil) }
+            WatchedArtistsSection()
         }
         .formStyle(.grouped)
         .padding()
@@ -611,6 +622,7 @@ private struct ProSettings_Mac: View {
             #if DEBUG
             Section("Developer") {
                 Toggle("Simulate Pro", isOn: $pro.debugSimulatePro)
+                Toggle("Simulate Cinera Pro Owner", isOn: $pro.debugSimulateCineraOwner)
                 Text("Debug builds only — StoreKit can't see your purchase on a local build, so Pro features hide. Turn on to test them.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -687,7 +699,7 @@ private struct ProSettings_Mac: View {
     }
 
     private var displayPrice: String {
-        pro.products.first(where: { $0.id == ProProductIDs.lifetime })?.displayPrice ?? "$4.99"
+        pro.displayPrice ?? "$4.99"
     }
 
     private func loadLibraries() async {
@@ -733,6 +745,15 @@ private struct AboutSettings_Mac: View {
             }
             .font(.caption)
             .padding(.top, 4)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("More from Giant Mushroom").font(.caption).foregroundStyle(.secondary)
+                CineraPromoRow()
+                    .padding(12)
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .frame(maxWidth: 420)
+            .padding(.top, 12)
 
             Spacer()
         }

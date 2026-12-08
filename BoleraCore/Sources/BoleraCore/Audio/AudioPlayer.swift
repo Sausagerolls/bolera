@@ -714,6 +714,7 @@ public final class AudioPlayer: NSObject, ObservableObject {
         loadArtwork(for: item)
         trackAudioFormat(for: item)
         updateNowPlaying()
+        if autoplay { DownloadManager.shared.notePlayed(item.Id) }
         scheduleStartReport(for: item)
         Task { @MainActor in await LastFmService.shared.updateNowPlaying(item); hasUpdatedNowPlayingCurrent = true }
         let lbClient = client
@@ -819,7 +820,16 @@ public final class AudioPlayer: NSObject, ObservableObject {
     }
 
     private func loadArtwork(for item: BaseItem) {
-        guard let client = client else { return }
+        guard let client = client else {
+            // Signed out: downloaded cover art still works.
+            guard let local = DownloadManager.shared.localArtworkURL(forArtworkId: item.artworkItemId) else { return }
+            Task {
+                if let image = await ImageCache.shared.load(url: local) {
+                    await MainActor.run { self.artwork = image; self.updateNowPlaying() }
+                }
+            }
+            return
+        }
         guard let url = client.imageURL(for: item.artworkItemId, tag: item.artworkTag, maxWidth: 600) else { return }
         // CarPlay's Now Playing template reads MPNowPlayingInfoCenter
         // *once* when it appears on the head unit screen — later

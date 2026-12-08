@@ -203,6 +203,15 @@ public final class LibraryStore: ObservableObject {
     }
 }
 
+/// User-chosen Offline Mode: the app stays offline, makes no server requests
+/// and shows only downloaded music until it's turned off again.
+public enum OfflineMode {
+    public static let key = "bolera.offlineMode"
+    public static let didChange = Notification.Name("boleraOfflineModeDidChange")
+    /// Safe to read from any thread.
+    public static var isOn: Bool { UserDefaults.standard.bool(forKey: key) }
+}
+
 /// Tracks whether the Jellyfin server is reachable. Driven by NWPathMonitor
 /// (interface up/down) plus request outcomes — a satisfied Wi-Fi path doesn't
 /// guarantee the (often LAN-only) server is reachable, so successful/failed
@@ -212,7 +221,50 @@ public final class LibraryStore: ObservableObject {
 public final class ConnectivityStore: ObservableObject {
     public static let shared = ConnectivityStore()
 
-    @Published public private(set) var isOnline: Bool = true
+    @Published public private(set) var isOnline: Bool = !OfflineMode.isOn
+
+    /// Offline Mode (Settings). While on, nothing probes or reconnects.
+    @Published public private(set) var offlineMode: Bool = OfflineMode.isOn
+
+    /// Show the "offline, tap to reconnect" notice: offline, but not by choice.
+    public var showsOfflineNotice: Bool { !isOnline && !forcedOffline }
+
+    /// Signed out, browsing downloaded music (e.g. the session ended while
+    /// out of signal). Not saved: it lasts until the user goes to sign in.
+    @Published public private(set) var downloadsOnly = false
+
+    /// Offline by choice (Offline Mode or signed-out downloads browsing):
+    /// nothing probes, reconnects or shows the offline notice.
+    private var forcedOffline: Bool { offlineMode || downloadsOnly }
+
+    public func setDownloadsOnly(_ on: Bool) {
+        guard on != downloadsOnly else { return }
+        downloadsOnly = on
+        DebugLog.write("[Connectivity] signed-out downloads \(on ? "on" : "off")")
+        if on {
+            stopProbing()
+            isOnline = false
+        } else if !offlineMode {
+            JellyfinClient.resetSession()
+            isOnline = true
+        }
+    }
+
+    public func setOfflineMode(_ on: Bool) {
+        guard on != offlineMode else { return }
+        offlineMode = on
+        UserDefaults.standard.set(on, forKey: OfflineMode.key)
+        DebugLog.write("[Connectivity] offline mode \(on ? "on" : "off")")
+        if on {
+            stopProbing()
+            isOnline = false
+        } else if !downloadsOnly {
+            JellyfinClient.resetSession()
+            isOnline = true
+            reconnect.send()
+        }
+        NotificationCenter.default.post(name: OfflineMode.didChange, object: nil)
+    }
 
     private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "com.bolera.connectivity")
@@ -241,6 +293,7 @@ public final class ConnectivityStore: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.pathSatisfied = satisfied
+                guard !self.forcedOffline else { return }
                 if satisfied {
                     // Interface up — cancel any pending offline and, if we were
                     // offline, verify the server is actually reachable rather
@@ -292,7 +345,7 @@ public final class ConnectivityStore: ObservableObject {
     /// the probe loop's backoff so reconnection isn't delayed when you reopen
     /// the app after being out of range.
     public func recheckNow() {
-        guard !isOnline else { return }
+        guard !isOnline, !forcedOffline else { return }
         DebugLog.write("[Connectivity] foreground — recreating session + re-probing")
         // Recreate the API session so a fresh probe (and the refresh that
         // follows recovery) don't reuse connections that went stale while we
@@ -307,6 +360,7 @@ public final class ConnectivityStore: ObservableObject {
     /// is unreachable the next failed request just flips back offline. Mirrors
     /// what an app reboot did, without the reboot.
     public func forceReconnect() {
+        guard !forcedOffline else { return }
         DebugLog.write("[Connectivity] manual reconnect requested")
         JellyfinClient.resetSession()
         stopProbing()
@@ -316,6 +370,7 @@ public final class ConnectivityStore: ObservableObject {
 
     /// Call from any successful network request — the server is reachable.
     public func noteSuccess() {
+        guard !forcedOffline else { return }
         stopProbing()
         if !isOnline {
             isOnline = true
@@ -329,7 +384,7 @@ public final class ConnectivityStore: ObservableObject {
     /// one slow response shouldn't blank the app — instead we confirm with a
     /// quick probe and only go offline if the server is genuinely unreachable.
     public func noteFailure(_ error: Error) {
-        guard Self.isConnectivityError(error), isOnline,
+        guard !forcedOffline, Self.isConnectivityError(error), isOnline,
               verifyTask == nil, probeTask == nil else { return }
         let base = AuthManager.shared.serverURL
         verifyTask = Task { [weak self] in
@@ -342,6 +397,7 @@ public final class ConnectivityStore: ObservableObject {
 
     /// Flip offline and start re-probing the server until it answers.
     private func goOffline() {
+        guard !forcedOffline else { return }
         if isOnline { DebugLog.write("[Connectivity] → offline"); isOnline = false }
         startProbe(immediate: false)
     }

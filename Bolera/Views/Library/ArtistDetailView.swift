@@ -11,6 +11,7 @@ struct ArtistDetailView: View {
     @State private var bio: LastFmService.ArtistBio?
     @State private var bioExpanded = false
     @ObservedObject private var downloads = DownloadManager.shared
+    @ObservedObject private var watch = ArtistWatchStore.shared
     @State private var isDownloadingAll = false
     /// Track ids enqueued by the most recent "Download All" tap, so the
     /// button can show live progress against DownloadManager state.
@@ -58,8 +59,8 @@ struct ArtistDetailView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                     }
                     .disabled(isBuildingRadio)
-                    Button {
-                        downloadAllAlbums()
+                    Menu {
+                        downloadMenu
                     } label: {
                         Group {
                             if downloadAllBusy {
@@ -68,8 +69,7 @@ struct ArtistDetailView: View {
                                     Text(downloadAllLabel)
                                 }
                             } else {
-                                Label(downloadAllLabel,
-                                      systemImage: downloadAllFinished ? "checkmark.circle.fill" : "arrow.down.circle")
+                                Label(downloadAllLabel, systemImage: downloadAllIcon)
                             }
                         }
                         .lineLimit(1)
@@ -79,7 +79,7 @@ struct ArtistDetailView: View {
                         .background(.ultraThinMaterial)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                     }
-                    .disabled(albums.isEmpty || downloadAllBusy || downloadAllFinished)
+                    .disabled(albums.isEmpty || downloadAllBusy)
                 }
                 .padding(.horizontal)
 
@@ -294,17 +294,57 @@ struct ArtistDetailView: View {
         return !albums.isEmpty && !downloadAllActive && albums.allSatisfy { downloads.downloadedAlbums.contains($0.Id) }
     }
 
+    private var isWatching: Bool { watch.isWatching(artist.Id) }
+
     private var downloadAllLabel: String {
         if isDownloadingAll { return "Queuing…" }
         if downloadAllActive {
             if enqueuedIds.isEmpty { return "Downloading · \(artistPendingCount) left" }
             return "Downloading \(enqueuedDoneCount)/\(enqueuedIds.count)"
         }
+        if isWatching { return "Up to Date" }
         if downloadAllFinished { return "Downloaded" }
-        return "Download All"
+        return "Download"
     }
 
-    private func downloadAllAlbums() {
+    private var downloadAllIcon: String {
+        if isWatching { return "arrow.down.circle.dotted" }
+        return downloadAllFinished ? "checkmark.circle.fill" : "arrow.down.circle"
+    }
+
+    @ViewBuilder
+    private var downloadMenu: some View {
+        if isWatching {
+            Section("New releases by \(artist.Name) download automatically.") {
+                Button {
+                    Task { await watch.checkNow() }
+                } label: {
+                    Label("Check for New Releases", systemImage: "arrow.clockwise")
+                }
+                Button(role: .destructive) {
+                    watch.unwatch(artist.Id)
+                } label: {
+                    Label("Stop Downloading New Releases", systemImage: "bell.slash")
+                }
+            }
+        } else {
+            if !downloadAllFinished {
+                Button {
+                    downloadAllAlbums(keepUpToDate: false)
+                } label: {
+                    Label("Download Everything", systemImage: "arrow.down.circle")
+                }
+            }
+            Button {
+                downloadAllAlbums(keepUpToDate: true)
+            } label: {
+                Label(downloadAllFinished ? "Download New Releases Too" : "Download Everything & New Releases",
+                      systemImage: "arrow.down.circle.dotted")
+            }
+        }
+    }
+
+    private func downloadAllAlbums(keepUpToDate: Bool) {
         guard let url = auth.serverURL else { return }
         let client = JellyfinClient(baseURL: url, auth: auth)
         isDownloadingAll = true
@@ -328,7 +368,10 @@ struct ArtistDetailView: View {
                     }
                 }
             }
-            await MainActor.run { isDownloadingAll = false }
+            await MainActor.run {
+                isDownloadingAll = false
+                if keepUpToDate { watch.watch(artist, knownTracks: enqueuedIds) }
+            }
         }
     }
 

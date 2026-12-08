@@ -111,6 +111,10 @@ struct ServerConnectionView: View {
                     .padding(.horizontal)
                     .animation(.easeInOut(duration: 0.2), value: loading)
 
+                    PlayDownloadsButton()
+                        .padding(.top, 8)
+                        .padding(.horizontal)
+
                     Spacer()
                 }
                 .padding(.vertical)

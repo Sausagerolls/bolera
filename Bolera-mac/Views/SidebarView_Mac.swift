@@ -80,8 +80,8 @@ struct SidebarView_Mac: View {
 
     private func loadAlbumArt() async {
         await MainActor.run { albumArt = nil }
-        guard let current = player.current, let url = auth.serverURL else { return }
-        let client = JellyfinClient(baseURL: url, auth: auth)
+        guard let current = player.current else { return }
+        let client = auth.serverURL.map { JellyfinClient(baseURL: $0, auth: auth) }
         let img = await ImageCache.shared.loadArtwork(itemId: current.artworkItemId,
                                                       tag: current.artworkTag,
                                                       client: client,

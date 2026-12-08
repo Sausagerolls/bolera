@@ -70,13 +70,14 @@ public final class ImageCache: NSObject, NSCacheDelegate, @unchecked Sendable {
     /// exists (works offline, any size — one 600px file serves every request),
     /// otherwise the server image URL. Use this everywhere artwork is shown so
     /// downloaded music keeps its art with no network.
-    public func loadArtwork(itemId: String, tag: String?, client: JellyfinClient,
+    /// `client` may be nil when signed out: downloaded art still loads.
+    public func loadArtwork(itemId: String, tag: String?, client: JellyfinClient?,
                             maxWidth: Int, headers: [String: String]) async -> PlatformImage? {
         if let local = DownloadManager.shared.localArtworkURL(forArtworkId: itemId),
            let image = await load(url: local) {
             return image
         }
-        guard let url = client.imageURL(for: itemId, tag: tag, maxWidth: maxWidth) else { return nil }
+        guard let client, let url = client.imageURL(for: itemId, tag: tag, maxWidth: maxWidth) else { return nil }
         return await load(url: url, headers: headers)
     }
 
@@ -100,6 +101,8 @@ public final class ImageCache: NSObject, NSCacheDelegate, @unchecked Sendable {
             store(image, for: url)
             return image
         }
+        // Offline Mode: cached art only, no server requests.
+        if OfflineMode.isOn { return nil }
         var req = URLRequest(url: url)
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         do {

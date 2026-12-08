@@ -168,13 +168,26 @@ public final class DownloadManager: NSObject, ObservableObject {
         restorePending()
         #if canImport(UIKit) && !os(watchOS)
         let nc = NotificationCenter.default
-        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+        // Hand the whole queue to iOS while Bolera is still on screen (resign
+        // active comes just before backgrounding). Transfers started once the
+        // app is already in the background are treated as discretionary, and
+        // iOS may hold them back for hours (until charging, on Wi-Fi).
+        nc.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.enteredBackground() }
         }
-        nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.enteredBackground()
+                self?.keepAliveBriefly()
+            }
+        }
+        nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.inBackground = false }
         }
         #endif
+        NotificationCenter.default.addObserver(forName: OfflineMode.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pump() }
+        }
         NotificationCenter.default.addObserver(forName: DownloadSettings.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.pausedForStorage = false
@@ -252,6 +265,45 @@ public final class DownloadManager: NSObject, ObservableObject {
         writePending()
     }
 
+    /// Bolera was woken in the background with new downloads: hand them all
+    /// to the background session now.
+    @MainActor
+    public func queueAllForBackground() { enteredBackground() }
+
+    #if os(iOS)
+    private var keepAliveTask: UIBackgroundTaskIdentifier = .invalid
+    /// A little extra running time after leaving the screen, so files that
+    /// just finished are moved into place, artwork saved and the Live
+    /// Activity updated before iOS suspends Bolera. Downloads themselves
+    /// carry on in the background session either way.
+    @MainActor
+    private func keepAliveBriefly() {
+        guard keepAliveTask == .invalid, !inProgress.isEmpty else { return }
+        keepAliveTask = UIApplication.shared.beginBackgroundTask(withName: "Downloads") { [weak self] in
+            MainActor.assumeIsolated { self?.endKeepAlive() }
+        }
+        Task { @MainActor [weak self] in
+            // Hold on while downloads run, up to the time iOS allows.
+            while let self, self.keepAliveTask != .invalid, !self.inProgress.isEmpty,
+                  UIApplication.shared.applicationState == .background,
+                  UIApplication.shared.backgroundTimeRemaining > 5 {
+                try? await Task.sleep(for: .seconds(2))
+            }
+            self?.endKeepAlive()
+        }
+    }
+
+    @MainActor
+    private func endKeepAlive() {
+        guard keepAliveTask != .invalid else { return }
+        DownloadActivityController.shared.refresh()
+        UIApplication.shared.endBackgroundTask(keepAliveTask)
+        keepAliveTask = .invalid
+    }
+    #else
+    private func keepAliveBriefly() {}
+    #endif
+
     // MARK: - Public API
 
     public func isDownloaded(_ itemId: String) -> Bool { completed.contains(itemId) }
@@ -315,7 +367,7 @@ public final class DownloadManager: NSObject, ObservableObject {
     func cacheArtwork(for item: BaseItem, using client: JellyfinClient) async {
         let artId = item.artworkItemId
         let dest = artworkDir.appendingPathComponent("\(artId).jpg")
-        if FileManager.default.fileExists(atPath: dest.path) { return }
+        if FileManager.default.fileExists(atPath: dest.path) || OfflineMode.isOn { return }
         guard let url = client.imageURL(for: artId, tag: item.artworkTag, maxWidth: 600) else { return }
         var req = URLRequest(url: url)
         req.setValue(AuthManager.shared.authHeader(), forHTTPHeaderField: "Authorization")
@@ -369,7 +421,8 @@ public final class DownloadManager: NSObject, ObservableObject {
     /// while in the background; the session still runs only a few at a time).
     @MainActor
     private func pump() {
-        guard currentClient() != nil else { return }
+        // Offline Mode: keep the queue, start nothing until it's turned off.
+        guard !OfflineMode.isOn, currentClient() != nil else { return }
         let limit = inBackground ? Int.max : maxConcurrent
         let cap = DownloadSettings.maxBytes
         // Wait for the first size count; `refreshBytesOnDisk` pumps again.
@@ -761,6 +814,33 @@ public final class DownloadManager: NSObject, ObservableObject {
             }
     }
 
+    /// Every downloaded track, sorted artist → album → disc → track.
+    public func allDownloadedTracks() -> [BaseItem] {
+        completed.compactMap { metadata[$0] }
+            .sorted {
+                ($0.primaryArtistName, $0.Album ?? "", $0.ParentIndexNumber ?? 0, $0.IndexNumber ?? 0)
+                    < ($1.primaryArtistName, $1.Album ?? "", $1.ParentIndexNumber ?? 0, $1.IndexNumber ?? 0)
+            }
+    }
+
+    // MARK: Recently played (offline Home)
+
+    private static let recentPlaysKey = "bolera.downloads.recentPlays"
+    /// Track ids this device played, newest first. Recorded online and
+    /// offline, so the offline Home screen can show what you listened to last.
+    @Published public private(set) var recentPlays: [String] =
+        UserDefaults.standard.stringArray(forKey: DownloadManager.recentPlaysKey) ?? []
+
+    public func notePlayed(_ itemId: String) {
+        onMain {
+            guard self.recentPlays.first != itemId else { return }
+            var r = self.recentPlays.filter { $0 != itemId }
+            r.insert(itemId, at: 0)
+            self.recentPlays = Array(r.prefix(60))
+            UserDefaults.standard.set(self.recentPlays, forKey: Self.recentPlaysKey)
+        }
+    }
+
     /// Downloaded playlists that still have at least one downloaded track, by name.
     public func downloadedPlaylistList() -> [DownloadedPlaylist] {
         downloadedPlaylists.values
@@ -1024,9 +1104,19 @@ extension DownloadManager: URLSessionDownloadDelegate {
 
     public func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         DispatchQueue.main.async {
-            MainActor.assumeIsolated { self.writePending() }
-            self.backgroundCompletion?()
-            self.backgroundCompletion = nil
+            MainActor.assumeIsolated {
+                self.writePending()
+                #if os(iOS)
+                // Every download finished while Bolera was suspended.
+                DownloadActivityController.shared.refresh()
+                #endif
+            }
+            // A moment for the Live Activity update to go out before iOS
+            // suspends Bolera again.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                self.backgroundCompletion?()
+                self.backgroundCompletion = nil
+            }
         }
     }
 

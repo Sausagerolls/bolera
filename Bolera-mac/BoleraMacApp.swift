@@ -31,6 +31,8 @@ struct BoleraMacApp: App {
         FavoritesSync.shared.flushNow()
         // iPhone sharing (Pro): serve downloads while the app is open.
         ShareServer.shared.startAutomatically()
+        // Download new releases by artists the user keeps up to date.
+        ArtistWatchStore.shared.start()
     }
 
     var body: some Scene {
@@ -161,6 +163,7 @@ struct BoleraMacApp: App {
 
 struct RootView_Mac: View {
     @EnvironmentObject var auth: AuthManager
+    @ObservedObject private var connectivity = ConnectivityStore.shared
     @EnvironmentObject var lastFm: LastFmService
     @AppStorage("bolera.onboarding.lastfmSeen") private var lastFmOnboardingSeen = false
     @AppStorage("bolera.onboarding.prefetchDone") private var prefetchDone = false
@@ -168,7 +171,13 @@ struct RootView_Mac: View {
     var body: some View {
         Group {
             if !auth.isAuthenticated {
-                ServerConnectionView_Mac()
+                // Signed out but browsing downloads: the normal window in its
+                // offline state, with a banner to go and sign in.
+                if connectivity.downloadsOnly {
+                    MainWindow_Mac()
+                } else {
+                    ServerConnectionView_Mac()
+                }
             } else if !lastFmOnboardingSeen && !lastFm.isAuthenticated {
                 LastFmOnboardingView_Mac { lastFmOnboardingSeen = true }
             } else if !prefetchDone {
@@ -178,6 +187,7 @@ struct RootView_Mac: View {
             }
         }
         .animation(.easeInOut, value: auth.isAuthenticated)
+        .animation(.easeInOut, value: connectivity.downloadsOnly)
         .animation(.easeInOut, value: lastFmOnboardingSeen)
         .animation(.easeInOut, value: prefetchDone)
     }

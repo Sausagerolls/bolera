@@ -1145,9 +1145,11 @@ struct DownloadedAlbumDetailView: View {
 }
 
 struct DownloadedTracksView: View {
+    /// Every downloaded track instead of only individual downloads.
+    var all = false
     @ObservedObject private var dm = DownloadManager.shared
     var body: some View {
-        let tracks = dm.individuallyDownloadedTracks()
+        let tracks = all ? dm.allDownloadedTracks() : dm.individuallyDownloadedTracks()
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if tracks.isEmpty {

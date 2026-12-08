@@ -6,6 +6,8 @@ struct DownloadsView: View {
     @EnvironmentObject var auth: AuthManager
     @AppStorage(DownloadSettings.qualityKey) private var quality = StreamQuality.original
     @AppStorage(DownloadSettings.maxBytesKey) private var maxBytes = 0
+    @AppStorage(DownloadActivityController.enabledKey) private var liveActivity = true
+    @AppStorage(DownloadActivityController.keepRunningKey) private var keepRunning = true
 
     var body: some View {
         List {
@@ -16,11 +18,21 @@ struct DownloadsView: View {
                 Picker("Storage Limit", selection: $maxBytes) {
                     ForEach(DownloadSettings.sizeOptions, id: \.bytes) { Text($0.name).tag(Int($0.bytes)) }
                 }
+                Toggle("Progress on Lock Screen", isOn: Binding(
+                    get: { liveActivity },
+                    set: { liveActivity = $0; DownloadActivityController.isEnabled = $0 }))
+                if DownloadActivityController.canKeepRunning {
+                    Toggle("Keep Bolera Running", isOn: Binding(
+                        get: { keepRunning },
+                        set: { keepRunning = $0; DownloadActivityController.keepRunning = $0 }))
+                }
             } footer: {
-                Text("Quality applies to new downloads; tracks already downloaded keep their quality. Original saves the file as stored on your server. Capped downloads are saved as MP3. When the storage limit is reached, downloading pauses until you free space or raise the limit.")
+                Text("Quality applies to new downloads; tracks already downloaded keep their quality. Original saves the file as stored on your server. Capped downloads are saved as MP3. When the storage limit is reached, downloading pauses until you free space or raise the limit. Downloads carry on when you leave Bolera; their progress shows on the Lock Screen and in the Dynamic Island. Keep Bolera Running asks iOS to let Bolera keep working until a batch finishes, so progress stays up to date; iOS shows its own progress for this and may stop it early.")
             }
             .onChange(of: quality) { _, _ in NotificationCenter.default.post(name: DownloadSettings.didChange, object: nil) }
             .onChange(of: maxBytes) { _, _ in NotificationCenter.default.post(name: DownloadSettings.didChange, object: nil) }
+
+            WatchedArtistsSection()
 
             Section {
                 HStack {

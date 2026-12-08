@@ -25,6 +25,16 @@ struct PaywallView_Mac: View {
             .padding()
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
 
+            if pro.hasCineraDiscount {
+                CineraDiscountNote(fullPrice: pro.fullDisplayPrice)
+            }
+            #if DEBUG
+            if pro.discountProductMissing {
+                Text("Debug: Cinera Pro owner, but the App Store didn't return \(ProProductIDs.cineraOwner).")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            #endif
+
             if let err = pro.lastError {
                 Text(err).font(.caption).foregroundStyle(.red)
             }
@@ -55,7 +65,7 @@ struct PaywallView_Mac: View {
     }
 
     private var displayPrice: String {
-        pro.products.first(where: { $0.id == ProProductIDs.lifetime })?.displayPrice ?? "$4.99"
+        pro.displayPrice ?? "$4.99"
     }
 
     private func feature(_ icon: String, _ text: String) -> some View {

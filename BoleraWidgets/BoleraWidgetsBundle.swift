@@ -7,5 +7,8 @@ struct BoleraWidgetsBundle: WidgetBundle {
         NowPlayingWidget()
         RecentlyPlayedWidget()
         MixesWidget()
+        #if os(iOS)
+        DownloadLiveActivity()
+        #endif
     }
 }

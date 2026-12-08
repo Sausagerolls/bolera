@@ -157,6 +157,7 @@ public struct JellyfinClient {
     }
 
     private func send<T: Decodable>(_ req: URLRequest, as type: T.Type) async throws -> T {
+        if OfflineMode.isOn { throw URLError(.notConnectedToInternet) }
         let data: Data
         let response: URLResponse
         do {
@@ -183,6 +184,7 @@ public struct JellyfinClient {
 
     @discardableResult
     private func sendVoid(_ req: URLRequest) async throws -> Data {
+        if OfflineMode.isOn { throw URLError(.notConnectedToInternet) }
         let data: Data
         let response: URLResponse
         do {

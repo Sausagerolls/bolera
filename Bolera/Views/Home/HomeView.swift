@@ -66,6 +66,7 @@ struct HomeView: View {
             .padding(.vertical)
         }
         .navigationTitle("Home")
+        .modifier(OfflineTitleNote(text: offlineNote))
         .navigationDestination(for: BaseItem.self) { item in
             if item.type == "MusicArtist" {
                 ArtistDetailView(artist: item)
@@ -149,25 +150,155 @@ struct HomeView: View {
         }
     }
 
-    /// Downloaded-only content shown when the server is unreachable. Reuses the
-    /// existing `section`/`homeTile` helpers (album/artist tiles navigate;
-    /// Audio tiles play offline).
+    /// Short note shown beside the Home title while offline.
+    private var offlineNote: String? {
+        if connectivity.downloadsOnly { return "Not Signed In · Downloads Only" }
+        if connectivity.offlineMode { return "Offline Mode" }
+        if !connectivity.isOnline { return "Offline · Downloads Only" }
+        return nil
+    }
+
+    /// Downloaded-only content shown when the server is unreachable or
+    /// Offline Mode is on: recently played, artists, albums, tracks and
+    /// playlists, each opening the offline (downloaded) views.
     @ViewBuilder
     private var offlineContent: some View {
         let artists = downloads.downloadedArtistReps()
         let albums  = downloads.downloadedAlbumReps()
-        let tracks  = downloads.individuallyDownloadedTracks()
-        if artists.isEmpty && albums.isEmpty && tracks.isEmpty {
+        let tracks  = downloads.allDownloadedTracks()
+        let playlists = downloads.downloadedPlaylistList()
+        let recent = offlineRecentTracks()
+        if tracks.isEmpty {
             ContentUnavailableView(
                 "You're Offline",
                 systemImage: "wifi.slash",
                 description: Text("Download music while connected to listen offline."))
                 .frame(minHeight: 300)
         } else {
-            if !albums.isEmpty  { section(title: "Downloaded Albums",  items: albums) }
-            if !artists.isEmpty { section(title: "Downloaded Artists", items: artists) }
-            if !tracks.isEmpty  { section(title: "Downloaded Tracks",  items: tracks) }
+            if !recent.isEmpty {
+                offlineRow("Recently Played", destination: nil) {
+                    ForEach(recent.indices, id: \.self) { i in
+                        offlineTrackTile(recent, i)
+                    }
+                }
+            }
+            if !artists.isEmpty {
+                offlineRow("Artists", destination: AnyView(DownloadedArtistsView())) {
+                    ForEach(artists.prefix(30), id: \.Id) { rep in
+                        NavigationLink {
+                            DownloadedArtistDetailView(artistName: rep.primaryArtistName)
+                        } label: {
+                            VStack(spacing: 6) {
+                                JellyfinImage(itemId: rep.artworkItemId, tag: rep.artworkTag, maxWidth: 400, cornerRadius: 75)
+                                    .frame(width: 150, height: 150)
+                                Text(rep.primaryArtistName).font(.subheadline).lineLimit(1)
+                            }
+                            .frame(width: 150)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            if !albums.isEmpty {
+                offlineRow("Albums", destination: AnyView(DownloadedAlbumsView())) {
+                    ForEach(albums.prefix(30), id: \.Id) { rep in
+                        NavigationLink {
+                            DownloadedAlbumDetailView(albumId: rep.AlbumId ?? rep.Id,
+                                                      title: rep.Album ?? rep.Name,
+                                                      artist: rep.primaryArtistName)
+                        } label: {
+                            offlineTile(art: rep, title: rep.Album ?? rep.Name, subtitle: rep.primaryArtistName)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            offlineRow("Tracks", destination: AnyView(DownloadedTracksView(all: true).navigationTitle("Tracks"))) {
+                ForEach(0..<min(tracks.count, 30), id: \.self) { i in
+                    offlineTrackTile(tracks, i)
+                }
+            }
+            if !playlists.isEmpty {
+                offlineRow("Playlists", destination: AnyView(DownloadedPlaylistsView())) {
+                    ForEach(playlists) { pl in
+                        let pt = downloads.downloadedTracks(forPlaylist: pl.id)
+                        NavigationLink {
+                            DownloadedPlaylistDetailView(playlistId: pl.id, title: pl.name)
+                        } label: {
+                            offlineTile(art: pt.first, title: pl.name,
+                                        subtitle: "\(pt.count) track\(pt.count == 1 ? "" : "s")")
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
         }
+    }
+
+    /// Downloaded tracks played most recently: this device's own plays first
+    /// (they include offline listening), then the server's last-known
+    /// "recently played" list.
+    private func offlineRecentTracks() -> [BaseItem] {
+        var seen = Set<String>()
+        var out: [BaseItem] = []
+        let ids = downloads.recentPlays + library.recentlyPlayed.map(\.Id)
+        for id in ids where !seen.contains(id) {
+            seen.insert(id)
+            guard downloads.isDownloaded(id), let t = downloads.metadata[id] else { continue }
+            out.append(t)
+            if out.count >= 20 { break }
+        }
+        return out
+    }
+
+    private func offlineRow<Content: View>(_ title: String, destination: AnyView?,
+                                           @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Group {
+                if let destination {
+                    NavigationLink { destination } label: {
+                        HStack(spacing: 6) {
+                            Text(title).font(.title2.bold())
+                            Image(systemName: "chevron.right")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text(title).font(.title2.bold())
+                }
+            }
+            .padding(.horizontal)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 14) { content() }
+                    .padding(.horizontal)
+            }
+        }
+    }
+
+    /// Plays the whole row from this track, so playback carries on offline.
+    private func offlineTrackTile(_ tracks: [BaseItem], _ i: Int) -> some View {
+        let t = tracks[i]
+        return Button {
+            AudioPlayer.shared.play(items: tracks, startAt: i)
+        } label: {
+            offlineTile(art: t, title: t.Name, subtitle: t.primaryArtistName)
+        }
+        .buttonStyle(.plain)
+        .trackContextMenu(t)
+    }
+
+    private func offlineTile(art: BaseItem?, title: String, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            JellyfinImage(itemId: art?.artworkItemId, tag: art?.artworkTag, maxWidth: 400, cornerRadius: 10)
+                .frame(width: 150, height: 150)
+            Text(title).font(.subheadline).lineLimit(1)
+            Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(width: 150, alignment: .leading)
     }
 
     // MARK: - Daily section
@@ -1090,3 +1221,28 @@ enum FoundationModelsAdapter {
     }
 }
 #endif
+
+/// Puts a short note next to the navigation title: a subtitle under the
+/// large title on iOS 26, otherwise a small capsule in the navigation bar.
+private struct OfflineTitleNote: ViewModifier {
+    let text: String?
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.navigationSubtitle(text ?? "")
+        } else {
+            content.toolbar {
+                if let text {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Label(text, systemImage: "wifi.slash")
+                            .labelStyle(.titleAndIcon)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(Color.orange.opacity(0.15), in: Capsule())
+                    }
+                }
+            }
+        }
+    }
+}

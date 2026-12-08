@@ -462,9 +462,8 @@ struct ImmersivePlayer_Mac: View {
 
     private func loadArtwork() async {
         artwork = nil
-        guard let current = player.current,
-              let url = auth.serverURL else { return }
-        let client = JellyfinClient(baseURL: url, auth: auth)
+        guard let current = player.current else { return }
+        let client = auth.serverURL.map { JellyfinClient(baseURL: $0, auth: auth) }
         // Prefer the downloaded local cover so the player art shows offline.
         let img = await ImageCache.shared.loadArtwork(itemId: current.artworkItemId,
                                                       tag: current.artworkTag,
